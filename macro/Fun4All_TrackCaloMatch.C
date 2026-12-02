@@ -45,6 +45,10 @@
 
 #include <track_to_calo/TrackToCalo.h>
 #include <track_to_calo/JetChargeTreeMaker.h>
+#include <track_to_calo/TriggerSelection.h>
+#include <track_to_calo/VertexSelection.h>
+#include <trigger/TriggerRunInfoReco.h>
+#include <mbd/MbdReco.h>
 #include <trackbase_historic/SvtxTrack.h>
 
 #include <stdio.h>
@@ -107,6 +111,8 @@ R__LOAD_LIBRARY(libcdbobjects.so)
 R__LOAD_LIBRARY(libtrack_to_calo.so)
 R__LOAD_LIBRARY(libjetbase.so)
 R__LOAD_LIBRARY(libjetbackground.so)
+R__LOAD_LIBRARY(libtrigger.so)
+R__LOAD_LIBRARY(libmbd.so)
 
 bool IsListFile = false;
 bool IsDstFile = false;
@@ -181,7 +187,9 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
                 const bool writeJetChargeTree = true,
                 const std::string jetMode = "unsubtracted", // "unsubtracted" or "sub1"
                 const bool enableTrackToCalo = false,
-                const double minTowerPt = 0.0)
+                const double minTowerPt = 0.0,
+                const bool enableEventSelection = true,
+                const std::string triggerName = "Jet 10 GeV + MBD NS >= 1")
 {
     if (writeJetChargeTree && jetMode != "unsubtracted" && jetMode != "sub1")
     {
@@ -268,6 +276,15 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
     Enable::CDB = true;
     rc->set_StringFlag("CDB_GLOBALTAG", "newcdbtag");
     rc->set_uint64Flag("TIMESTAMP", runnumber);
+
+    TriggerSelection* triggerSelection = nullptr;
+    if (enableEventSelection)
+    {
+        se->registerSubsystem(new TriggerRunInfoReco());
+        triggerSelection = new TriggerSelection();
+        triggerSelection->setTriggerName(triggerName);
+        se->registerSubsystem(triggerSelection);
+    }
 
     std::stringstream nice_runnumber;
     nice_runnumber << std::setw(8) << std::setfill('0') << to_string(runnumber);
@@ -471,13 +488,27 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
         Tracking_Reco_Vertex_run2pp();
     }
 
+    VertexSelection* vertexSelection = nullptr;
     if (get_calo_info)
     {
         std::cout << "Begin my calo reco" << std::endl;
 
-        Process_Calo_Calib();
+        if (enableEventSelection)
+        {
+            // Official MbdReco detects an existing MbdRawContainer and
+            // automatically enables its raw-DST processing path.
+            se->registerSubsystem(new MbdReco());
+        }
 
         Global_Reco();
+
+        if (enableEventSelection)
+        {
+            vertexSelection = new VertexSelection();
+            se->registerSubsystem(vertexSelection);
+        }
+
+        Process_Calo_Calib();
 
         bool doEMcalRadiusCorr = true;
         auto projection = new PHActsTrackProjection("CaloProjection");
@@ -621,6 +652,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
 
         auto *jetTree = new JetChargeTreeMaker("JetChargeTreeMaker");
         jetTree->setOutputFile(jetTreePath);
+        jetTree->setTriggerSelection(triggerSelection);
+        jetTree->setVertexSelection(vertexSelection);
         const std::string jetNode = (jetMode == "unsubtracted")
             ? "AntiKt_unsubtracted_r04"
             : (minTowerPt > 0.0 ? "AntiKt_Tower_r04_Sub1_PtCut"

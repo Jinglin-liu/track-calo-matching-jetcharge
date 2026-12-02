@@ -371,3 +371,43 @@ loose diagnostic selections.
 This is a teaching repository rather than a centrally maintained production
 package.  Validate the examples against the current sPHENIX release and data
 production before using them in a physics result.
+
+
+## Run25 pp GL1 + MBD/tracking vertex event selection
+
+Enabled by default in `Fun4All_TrackCaloMatch.C` and its wrapper. The optional
+ninth wrapper argument toggles `enableEventSelection` (true/false); the tenth
+is the exact run-dependent combined GL1 name. Default name is a **candidate**:
+`Jet 10 GeV + MBD NS >= 1`. Verify Run 79516's actual name and bit from the
+run trigger table before production; unknown names abort the run (no bit-0
+fallback). Events must pass the **scaled** combined Jet10 + MBD trigger.
+
+The official `MbdReco` is registered once, before `Global_Reco()`; its
+`createNodes()` detects the existing fitted `MbdRawContainer` from
+`DST_CALOFITTING` and automatically enables raw-DST processing. We do not
+use `DoOnlyFits()`, `SetCalPass(3)`, or a custom MBD reconstruction.
+`VertexSelection` reads `MbdVertexMap` and `SvtxVertexMap` directly,
+requiring finite MBD |z|<10 cm, crossing-0 tracking |z|<10 cm, and selecting
+the eligible tracking vertex closest to MBD with |delta z|<6 cm. All cuts
+are strict. Multiple finite distinct MBD vertices are treated as ambiguous
+and rejected. The `GlobalVertexReco` 3-sigma match is not used as the
+collaborator's 6-cm cut. Trigger rejection runs before track fitting; vertex
+rejection runs before tower calibration and jet reconstruction.
+
+The JetChargeTree now stores `mbd_vertex_z`, `track_vertex_z`,
+`vertex_delta_z`, `selected_vertex_id`, `n_eligible_track_vertices`,
+`trigger_bit`, and `jet_vertex_z`. With selection on, the legacy
+`vertex_z` records selected tracking z; `jet_vertex_z` preserves the
+actual jet reconstruction geometry vertex. Track and jet cuts are unchanged.
+
+Test on SDCC:
+
+```bash
+./scripts/runTrackCaloMatch.sh 100 fileLists/file_run79516_00_test.list root 0 true unsubtracted false 0.0 true
+```
+
+**Not yet validated on Run 79516:** verify GL1 name/bit, reconstructed
+MbdVertexMap quality, cutflow agreement, and cross-stream event synchronization.
+The analysis rejects events with missing/invalid vertices; no zero-z fallback
+or guessed trigger bit is allowed. For a legacy comparison, use ninth argument
+`false`.
