@@ -2,7 +2,7 @@
 #include <fun4all/Fun4AllReturnCodes.h>
 #include <phool/PHCompositeNode.h>
 #include <phool/getClass.h>
-#include <trigger/TriggerRunInfo.h>
+#include <calotrigger/TriggerRunInfo.h>
 #include <iostream>
 
 TriggerSelection::TriggerSelection(const std::string& name) : SubsysReco(name) {}

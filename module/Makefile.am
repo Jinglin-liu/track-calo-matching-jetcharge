@@ -21,7 +21,8 @@ libtrack_to_calo_la_LIBADD = \
   -lcalo_io \
   -ljetbase \
   -lglobalvertex_io \
-  -ltrigger \
+  -lcalotrigger \
+  -lcalotrigger_io \
   -lffaobjects \
   -lphool \
   -lPhysics \

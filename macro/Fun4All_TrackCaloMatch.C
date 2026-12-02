@@ -47,7 +47,7 @@
 #include <track_to_calo/JetChargeTreeMaker.h>
 #include <track_to_calo/TriggerSelection.h>
 #include <track_to_calo/VertexSelection.h>
-#include <trigger/TriggerRunInfoReco.h>
+#include <calotrigger/TriggerRunInfoReco.h>
 #include <mbd/MbdReco.h>
 #include <trackbase_historic/SvtxTrack.h>
 
@@ -111,7 +111,7 @@ R__LOAD_LIBRARY(libcdbobjects.so)
 R__LOAD_LIBRARY(libtrack_to_calo.so)
 R__LOAD_LIBRARY(libjetbase.so)
 R__LOAD_LIBRARY(libjetbackground.so)
-R__LOAD_LIBRARY(libtrigger.so)
+R__LOAD_LIBRARY(libcalotrigger.so)
 R__LOAD_LIBRARY(libmbd.so)
 
 bool IsListFile = false;

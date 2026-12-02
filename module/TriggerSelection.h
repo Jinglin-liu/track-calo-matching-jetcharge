@@ -1,7 +1,7 @@
 #ifndef TRIGGERSELECTION_H
 #define TRIGGERSELECTION_H
 #include <fun4all/SubsysReco.h>
-#include <trigger/TriggerAnalyzer.h>
+#include <calotrigger/TriggerAnalyzer.h>
 #include <cstdint>
 #include <string>
 class PHCompositeNode;
