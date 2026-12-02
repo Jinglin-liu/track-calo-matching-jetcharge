@@ -71,7 +71,7 @@ class JetChargeTreeMaker : public SubsysReco
   std::uint64_t m_entryIndex = 0;
   float m_vertexZ = std::numeric_limits<float>::quiet_NaN();
   float m_mbdZ=std::numeric_limits<float>::quiet_NaN();
-  float m_trackZ=std::numeric_limits<float>::quiet_NaN();
+  float m_selectedTrackVertexZ=std::numeric_limits<float>::quiet_NaN();
   float m_deltaZ=std::numeric_limits<float>::quiet_NaN();
   float m_jetVertexZ=std::numeric_limits<float>::quiet_NaN();
   unsigned int m_selectedVertexId=std::numeric_limits<unsigned int>::max();
