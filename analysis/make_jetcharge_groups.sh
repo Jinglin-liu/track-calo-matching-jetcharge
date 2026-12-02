@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Make 45 QA and analysis histograms (including constituent tower eta/phi) per group without merging TTrees.
-# The original fileLists/*_NN.list rows define the EXACT expected output ROOT
+# The original fileLists/run<run>/*_NN.list rows define the EXACT expected output ROOT
 # filenames, including tracking segment and skip. Supports new and legacy filename prefixes; missing or ambiguous outputs fail loudly.
 #
 # From anywhere:
@@ -39,7 +39,7 @@ Usage: bash analysis/make_jetcharge_groups.sh [options]
 Defaults:
   input:  repo/root/trackcalomatch_5GeV_unsub_run<run>/
   output: repo/analysis/plots_run<run>_<mode>/
-  input list: repo/fileLists/file_run<run>_<NN>.list
+  input list: repo/fileLists/run<run>/file_run<run>_<NN>.list
 No new merged TTrees are generated.
 EOF
 }
