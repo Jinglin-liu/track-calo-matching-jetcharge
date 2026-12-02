@@ -15,7 +15,7 @@ script_path=$(readlink -f "${BASH_SOURCE[0]}")
 script_dir=$(dirname "$script_path")
 repo_dir=$(dirname "$script_dir")
 submit_file="$script_dir/myCondor_TrackCaloMatch.job"
-list_dir="$repo_dir/fileLists"
+list_dir="$repo_dir/fileLists/run${run}"
 
 submit=false
 runs=()
