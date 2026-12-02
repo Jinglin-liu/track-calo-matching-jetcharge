@@ -88,7 +88,7 @@ mkdir -p "$output_dir/manifests" "$output_dir/groups"
 output_dir=$(readlink -f "$output_dir")
 
 shopt -s nullglob
-lists=("$repo_dir"/fileLists/file_run"$run"_[0-9][0-9].list)
+lists=("$repo_dir"/fileLists/run"$run"/file_run"$run"_[0-9][0-9].list)
 (("${#lists[@]}" > 0)) || { echo "ERROR: no numbered input lists" >&2; exit 1; }
 selected=()
 for list in "${lists[@]}"; do
