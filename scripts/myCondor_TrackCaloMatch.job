@@ -21,7 +21,7 @@ executable            = $(RepoDir)/scripts/runTrackCaloMatch.sh
 request_memory        = 6GB
 job_lease_duration    = 3600
 
-OutDir                = $(RepoDir)/root/trackcalomatch_5GeV_unsub
+OutDir                = /sphenix/tg/tg01/jets/jlnliu/JetChargeTree/trackcalomatch_5GeV_unsub_wtower
 output                = $(RepoDir)/log/trackcalomatch_prod-$(Cluster)-$(Process).out
 error                 = $(RepoDir)/log/trackcalomatch_prod-$(Cluster)-$(Process).err
 log                   = /tmp/jlnliu/trackcalomatch_prod-$(Cluster)-$(Process).log
@@ -35,4 +35,4 @@ minTowerPt            = 0.0
 arguments             = $(events) $(file) $(OutDir) $(skip) true $(JetMode) false $(minTowerPt)
 
 # The input is a DST basename; the wrapper uses getinputfiles.pl to resolve it.
-queue events,file,skip from $(RepoDir)/fileLists/file_run79516_00.list
+queue events,file,skip from $(RepoDir)/fileLists/run79516/file_run79516_00.list

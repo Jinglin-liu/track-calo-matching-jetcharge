@@ -5,7 +5,7 @@
 // Legacy example:
 // root -l -b -q 'plot_jetcharge_tree.C("input.root","plots",5.0,0.7)'
 //
-// New wildcard example:
+// Legacy wildcard example (the histogram maker also accepts the new jet_charge_ prefix):
 // root -l -b -q 'plot_jetcharge_tree.C("../root/trackcalomatch_5GeV_unsub_run79516/jet_charge_inputs_unsubtracted_00079516_*.root","plots_run79516",5.0,0.7)'
 
 #include "make_jetcharge_histograms.C"
@@ -14,7 +14,10 @@
 int plot_jetcharge_tree(const char* filename,
                          const char* outputDir = "jetcharge_plots",
                          double minChargeJetPt = 0.0,
-                         double maxAbsEta = 0.7)
+                         double maxAbsEta = 0.7,
+                         bool drawTowerQA = true,
+                         bool drawTrackQA = true,
+                         bool drawJetQA = true)
 {
   if (!filename || !*filename || !outputDir || !*outputDir)
   {
@@ -28,7 +31,8 @@ int plot_jetcharge_tree(const char* filename,
     std::cerr << "ERROR: could not generate histograms; skipping drawing.\n";
     return 1;
   }
-  if (draw_jetcharge_histograms(histPath.c_str(), outputDir) != 0)
+  if (draw_jetcharge_histograms(histPath.c_str(), outputDir,
+                                drawTowerQA, drawTrackQA, drawJetQA) != 0)
   {
     std::cerr << "ERROR: histogram generation succeeded but drawing failed.\n";
     return 1;

@@ -46,7 +46,7 @@ do
   nDSTs=$(ls -1 ${fileNames} | wc -l)
   nDSTs=$((${nDSTs} - 1))
 
-  outFile=${outDir}/file_run${run}_${largeSegment}.list
+  outFile=${outDir}/run${run}/file_run${run}_${largeSegment}.list
 
   if [[ -f ${outFile} ]]; then
     rm ${outFile}

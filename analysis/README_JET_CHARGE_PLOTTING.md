@@ -1,7 +1,34 @@
 # Jet-charge QA plotting for Run 79516: no large TTree hadd needed
 
-This workflow reads the production `JetChargeInputTree` files with ROOT `TChain`
-and stores **13 small histograms**, not a copy of the original event TTrees.
+## TTree and production filename naming (current feature branch)
+
+**Future production** from `JetChargeTreeMaker` now writes a TTree named
+`JetChargeTree`, in files named `jet_charge_MODE_RUN_SEGMENT_SKIP.root`.
+For example, `jet_charge_unsubtracted_00079516_02262_00000.root`.
+
+**Existing Run 79516 production** is unchanged: those ROOT files still use
+`JetChargeInputTree` and the filename prefix `jet_charge_inputs_`.
+Do not rerun Fun4All or rename the legacy outputs just for this change.
+The histogram maker checks each ROOT file for exactly one of the two TTree
+names and supports new/legacy names in the same manifest or file glob.
+The group script checks each expected segment/skip for both filename
+prefixes and fails if *both* exist for one segment/skip, preventing
+ambiguous double counting. Existing explicit manifests continue to work.
+
+New production needs the updated `libtrack_to_calo.so` **rebuilt and
+installed** after pulling the changes, and the updated Fun4All macro;
+the on-disk TTree name is set by the compiled `JetChargeTreeMaker`
+module. No rebuild is necessary when only reading the already-produced
+ROOT files with the analysis macros.
+
+The wildcard examples later in this guide refer to the **legacy** Run
+79516 files. For new files use the `jet_charge_unsubtracted_*.root`
+pattern, or a manifest containing either generation.
+
+
+
+This workflow reads either `JetChargeTree` or legacy `JetChargeInputTree` files with ROOT `TChain`
+and stores **26 small histograms**, not a copy of the original event TTrees.
 `make_jetcharge_histograms.C` fills histograms; `draw_jetcharge_histograms.C`
 draws PNG/PDF figures from a histogram file; `plot_jetcharge_tree.C` remains
 a one-command compatibility wrapper.
@@ -57,7 +84,7 @@ analysis/plots_run79516_unsubtracted/
         ...
         group_37.txt
     groups/
-        group_00/jetcharge_histograms.root   # 13 histograms + metadata
+        group_00/jetcharge_histograms.root   # 45 histograms + metadata
         ...
         group_37/jetcharge_histograms.root
     run79516_histograms.root                 # combined histograms
@@ -104,8 +131,9 @@ and saves exactly one histogram ROOT file in
 
 This can take time: every selected event must still be read, but only the
 needed branches (jet_pt, jet_eta, jet_phi, jet_mass, jet_charge,
-jet_n_matched_tracks, n_jets and jet_charge_kappa) are accessed. The large
-`jet_component_*` arrays are not read.
+jet_n_matched_tracks, n_jets and jet_charge_kappa) are accessed. The `jet_component_offset`, `jet_component_source`, `jet_component_energy`,
+`jet_component_eta`, and `jet_component_phi` branches are read in addition to
+jet kinematics. These branches must exist in every input file.
 
 For a one-group test, *before processing the full set*:
 
@@ -150,9 +178,9 @@ root -l -b -q 'merge_jetcharge_histograms.C("plots_run79516_unsubtracted/groups"
 ```
 
 This validates the presence of **38 distinct group directories**, the
-13 histograms' ROOT class/binning, jet mode labels, plotting cuts, and
+45 histograms' ROOT class/binning, jet mode labels, plotting cuts, and
 metadata before summing their bin contents. It saves a small combined ROOT
-file containing only the 13 histograms plus annotation and cut metadata.
+file containing only the 45 histograms plus annotation and cut metadata.
 Unlike raw `hadd`, it does **not accidentally sum per-group cut settings**.
 
 Check the result:
@@ -182,7 +210,7 @@ Still in `analysis/`:
 root -l -b -q 'draw_jetcharge_histograms.C("plots_run79516_unsubtracted/run79516_histograms.root","plots_run79516_unsubtracted/figures")'
 ```
 
-All five figures include the standard `AnalysisUtils::makeSphenixTag()`
+The five original figures include the standard `AnalysisUtils::makeSphenixTag()`
 annotation (`sPHENIX Internal`, `p+p`, `sqrt(s) = 200 GeV`). The label is
 applied only by the drawer; changing it does not alter any histogram contents.
 
@@ -211,7 +239,7 @@ root -l -b -q 'plot_jetcharge_tree.C("../root/trackcalomatch_5GeV_unsub_run79516
 ```
 
 This writes `analysis/single_jetcharge_plots/jetcharge_histograms.root`
-and five PNG/PDF figure pairs in the same directory.
+and 15 PNG/PDF figure pairs in the same directory.
 
 ### Make + draw from all files in one pass (no groups)
 
@@ -222,7 +250,7 @@ root -l -b -q 'plot_jetcharge_tree.C("../root/trackcalomatch_5GeV_unsub_run79516
 ```
 
 This `TChain` approach creates only
-`analysis/plots_run79516_all/jetcharge_histograms.root` and five PNG/PDF
+`analysis/plots_run79516_all/jetcharge_histograms.root` and 12 PNG/PDF
 figure pairs. It reads all 37,824 input ROOT files each time you run it,
 so the grouped option is usually more manageable.
 
@@ -274,3 +302,173 @@ with single quotes in the shell, preventing shell expansion of `*`.
 - The new group workflow is plotting-only. It does not change the
   reconstruction macro, Condor submission script, ROOT output files,
   event matching, or jet-charge calculation.
+
+## Jet-constituent calorimeter geometry QA (feature branch)
+
+The new geometry-enabled `JetChargeInputTree` is required. Old production
+ROOT files without `jet_component_eta` and `jet_component_phi` cannot
+produce these histograms. Regenerate the histograms from the new TTree files;
+old small histogram ROOT files also lack the new plots.
+
+The histogram maker produces **45 histograms** in total: 13 original jet-charge
+and jet-kinematics histograms, one selected-jet `hJetEtaPhi`, and for each of
+retowered EMCal, IHCal, OHCal four constituent histograms:
+`hTowerEta<Layer>`, `hTowerPhi<Layer>`, `hTowerEtaPhi<Layer>`, and
+`hTowerEtaPhiEnergy<Layer>`. Layer suffixes are `Cemc`, `Ihcal`, `Ohcal`.
+The energy-weighted maps sum constituent energies in GeV (signed for Sub1),
+not counts. Source IDs are 28/26/27 for unsubtracted and 29/30/31 for Sub1.
+
+**Selection:** only constituents of jets satisfying both
+`jet_pt >= minChargeJetPt` and `abs(jet_eta) < maxAbsEta` are included.
+The tower coordinates themselves are **not** restricted to `abs(eta)<maxAbsEta`.
+These are jet-constituent maps, not all-detector tower maps. All previous jet
+histograms retain their selections. The maker checks flattened constituent
+array lengths and offsets and fails on malformed entries.
+
+The drawer additionally saves the following PNG/PDF pairs:
+
+```text
+jet_eta_phi
+tower_geometry_1d_Cemc    tower_eta_phi_Cemc
+tower_geometry_1d_Ihcal   tower_eta_phi_Ihcal
+tower_geometry_1d_Ohcal   tower_eta_phi_Ohcal
+```
+
+Each `tower_geometry_1d_*` figure has eta and phi panels; each
+`tower_eta_phi_*` figure shows occupancy and energy-weighted 2D maps.
+The existing five figures remain unchanged.
+
+### Quick test before group processing
+
+From the repository root after checking out the feature branch:
+
+```bash
+cd analysis
+root -l -b -q 'plot_jetcharge_tree.C("../root/YOUR_NEW_PRODUCTION_DIR/jet_charge_inputs_unsubtracted_00079516_00000_00000.root","plots_tower_qa_test",5.0,0.7)'
+```
+
+Replace `YOUR_NEW_PRODUCTION_DIR` with the path containing the newly
+produced, geometry-enabled TTree. After the test, use the same group script
+with explicit `--input-dir` and a fresh `--output-dir` to avoid mixing old
+13-histogram and new 26-histogram files. Re-run group histogram creation,
+then merge, then draw; the drawer alone cannot reconstruct missing plots.
+
+## Extended track and jet-charge QA (feature branch)
+
+All output ROOT files must be produced with the selected-track and matched-track
+branches from `JetChargeTreeMaker`: `track_pt`, `track_charge`, `n_tracks`,
+`jet_track_offset`, and `jet_track_delta_r`. These already exist in the current
+production TTree; no new Fun4All production is required to make the additional
+plots.
+
+The histogram maker writes **45 histograms**. In particular:
+
+- `hTrackPt`: all saved tracks' pT, with log-spaced bins from 0.5 to 10,000 GeV/c (track quality/production cuts apply). The maker prints the maximum observed pT and overflow count for unusually large tracks.
+- `hTrackCharge`: charges of all saved tracks (not restricted to those matched to jets).
+- `hMatchDeltaR`: track–jet matching ΔR of tracks assigned to jets passing the histogram-making jet pT and η cuts. The matching threshold in production is ΔR < 0.4.
+- `hNMatched`: number of associated tracks for each selected jet, including zero.
+- `hChargeVsPt`: jet charge versus jet pT for selected jets with at least one matched track.
+- Jet-charge distributions `hCharge5to10`, `hCharge10to15`, and `hCharge15plus` (GeV/c), for jets with at least one matched track. `hCharge2to5` remains in the histogram ROOT file but is **not plotted**. The old `hCharge10plus` is replaced by the two narrower bins.
+
+The drawer now writes PNG and PDF files into **two subdirectories** below the
+requested figure directory:
+
+```text
+figures/
+  QA/
+    jet_qa.png/.pdf
+    track_qa.png/.pdf
+    jet_pt_spectrum.png/.pdf
+    jet_mass.png/.pdf
+    jet_eta_phi.png/.pdf
+    tower_geometry_1d_Cemc.png/.pdf
+    tower_eta_phi_Cemc.png/.pdf
+    tower_geometry_1d_Ihcal.png/.pdf
+    tower_eta_phi_Ihcal.png/.pdf
+    tower_geometry_1d_Ohcal.png/.pdf
+    tower_eta_phi_Ohcal.png/.pdf
+  analysis/
+    jet_charge_overview.png/.pdf
+    jet_charge_pt_slices.png/.pdf
+    associated_tracks_per_jet.png/.pdf
+    jet_charge_vs_pt.png/.pdf
+```
+
+Both the standalone plot wrapper and the group/merge/draw workflows still accept
+their existing arguments. Example for the newer Lustre production:
+
+```bash
+bash analysis/make_jetcharge_groups.sh --run 79516 --group 00 \\
+  --input-dir /sphenix/tg/tg01/jets/jlnliu/JetChargeTree/trackcalomatch_5GeV_unsub_wtower_run79516 \\
+  --output-dir analysis/plots_run79516_wtower_QA --min-jet-pt 5 --max-abs-eta 0.7
+```
+
+Recreate group histogram files (prefer a **fresh** output directory) before
+merging and drawing: earlier 26-histogram outputs lack the new track QA and
+10–15/15+ charge slices, and cannot be updated by rerunning the drawer alone.
+
+## Jet/track correlations and jet-pT-binned tower QA (45 histograms)
+
+The current branch keeps the histogram maker, group merger, and figure renderer separate.
+Both the existing selected-track QA page (`track_qa`) and the additional
+matched-track page (`matched_track_qa`) are available. Matching uses only
+tracks assigned to selected jets (`jet_pt >= minChargeJetPt`,
+`abs(jet_eta) < maxAbsEta`), whereas the saved-track charge/pT histograms
+still include all tracks satisfying the production track cuts.
+
+New histogram names:
+
+- `hNMatchedVsJetPt`: 2D associated-track multiplicity (0–20, X) versus jet pT (5–60 GeV/c, Y); jets with zero matches included.
+- `hDeltaRVsJetPt`: 2D associated-track ΔR (0–0.4, X) versus jet pT (5–60 GeV/c, Y); one entry per matched track.
+- `hMatchedTrackPt`, `hMatchedTrackCharge`: 1D matched-track QA, with the same pT bin edges as `hTrackPt`; `hMatchDeltaR` supplies the third panel.
+- `hMatchedTrackPtJetLe60`: matched-track pT for the subset of selected jets with `jet_pt <= 60 GeV/c`; same log-spaced pT bins and raw counts as `hMatchedTrackPt`. Overlaid with a blue dashed line on the existing red all-selected-jets distribution in the matched-track QA page. No change to the all-track QA page. The <= 60 cut is inclusive.
+- `hSelectedJetPtSliceCount`: raw number of selected jets in the 5–10, 10–15 and ≥15 GeV/c intervals. Stored as a three-bin `TH1D` and merged by addition.
+- `hTowerEtaPhiPt{Cemc,Ihcal,Ohcal}{5to10,10to15,15plus}`: nine raw 2D constituent-tower occupancy histograms, separated by calorimeter layer and jet-pT slice. The same pT interval function in `JetChargePlotHelpers.h` is shared by jet charge and tower QA.
+
+The histogram maker writes only raw, mergeable occupancies. The renderer draws
+**both raw maps and per-selected-jet maps** in separate PNG/PDF files. The
+normalized bin contents equal raw constituent entries / selected jets in
+that pT interval, not occupancy divided by the total tower entries.
+Each three-panel page shares a fixed Z range across its pT panels for a
+given layer and normalization, but raw versus per-jet scales naturally differ.
+Zero-jet slices are kept empty and announced as warnings.
+
+The plot layout now has three output folders:
+
+```text
+figures/
+  analysis/                # jet-charge distributions and correlations
+  QA/                      # jet QA, all-track QA, matched-track QA,
+                           # jet pT vs Nmatched, jet pT vs DeltaR
+  tower_QA/                # earlier tower maps + by-pT raw and per-jet maps
+    tower_eta_phi_pt_Cemc_raw.png/.pdf
+    tower_eta_phi_pt_Cemc_per_jet.png/.pdf
+    tower_eta_phi_pt_Ihcal_raw.png/.pdf
+    tower_eta_phi_pt_Ihcal_per_jet.png/.pdf
+    tower_eta_phi_pt_Ohcal_raw.png/.pdf
+    tower_eta_phi_pt_Ohcal_per_jet.png/.pdf
+```
+
+The renderer has three optional boolean switches (all default to `true`):
+
+```cpp
+draw_jetcharge_histograms(histFile, outputDir, drawTowerQA, drawTrackQA, drawJetQA);
+plot_jetcharge_tree(inputSpec, outputDir, minJetPt, maxAbsEta,
+                     drawTowerQA, drawTrackQA, drawJetQA);
+```
+
+Analysis figures are always generated. To draw just analysis + track QA,
+for example:
+
+```bash
+cd analysis
+root -l -b -q 'draw_jetcharge_histograms.C("plots_run79516_wtower_QA/run79516_histograms.root","plots_run79516_wtower_QA/figures",false,true,false)'
+```
+
+Switches affect **figure generation only**, not histogram filling or merging;
+the single-step wrapper always prepares all required histograms.
+
+**Use a new histogram output directory or rerun all group histogram-making jobs
+with `--force` before merging.** Existing 30-histogram ROOT files cannot be
+drawn by the new renderer, and no original jet-charge TTree or Fun4All
+reconstruction output needs to be regenerated.
