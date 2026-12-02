@@ -35,4 +35,4 @@ minTowerPt            = 0.0
 arguments             = $(events) $(file) $(OutDir) $(skip) true $(JetMode) false $(minTowerPt)
 
 # The input is a DST basename; the wrapper uses getinputfiles.pl to resolve it.
-queue events,file,skip from $(RepoDir)/fileLists/file_run79516_00.list
+queue events,file,skip from $(RepoDir)/fileLists/run79516/file_run79516_00.list
