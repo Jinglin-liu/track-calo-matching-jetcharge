@@ -42,11 +42,18 @@ class JetChargeTreeMaker : public SubsysReco
   void setJetPtMin(float value) { m_jetPtMin = value; }
   void setJetChargeKappa(float value) { m_jetChargeKappa = value; }
   void setTrackJetMatchR(float value) { m_trackJetMatchR = value; }
+  // Run25 pp event selection: recorded Jet 10 GeV + MBD NS >= 1 trigger,
+  // |z_MBD| < 10 cm, crossing-0 tracking vertex |z| < 10 cm,
+  // and |z_tracking - z_MBD| <= 6 cm.
+  void setApplyEventSelection(bool value) { m_applyEventSelection = value; }
+  void setMaxAbsMbdVertexZ(float value) { m_maxAbsMbdVertexZ = value; }
+  void setMaxAbsTrackingVertexZ(float value) { m_maxAbsTrackingVertexZ = value; }
+  void setMaxTrackingMbdDeltaZ(float value) { m_maxTrackingMbdDeltaZ = value; }
 
  private:
   void resetBranches();
 
-  std::string m_outputName = "jet_charge_inputs.root";
+  std::string m_outputName = "jet_charge.root";
   std::string m_trackNode = "SvtxTrackMap";
   std::string m_jetNode = "AntiKt_unsubtracted_r04";
   bool m_useSubtractedTowers = false;
@@ -57,13 +64,28 @@ class JetChargeTreeMaker : public SubsysReco
   float m_jetPtMin = 0.f;
   float m_jetChargeKappa = 1.f;
   float m_trackJetMatchR = 0.4f;
+  bool m_applyEventSelection = true;
+  bool m_triggerNameValidated = false;
+  float m_maxAbsMbdVertexZ = 10.0f;
+  float m_maxAbsTrackingVertexZ = 10.0f;
+  float m_maxTrackingMbdDeltaZ = 6.0f;
+  std::uint64_t m_eventsSeen = 0, m_eventsTriggerPassed = 0;
+  std::uint64_t m_eventsMbdPassed = 0, m_eventsTrackVertexPassed = 0;
+  std::uint64_t m_eventsAccepted = 0;
   TFile* m_output = nullptr;
   TTree* m_tree = nullptr;
   std::uint64_t m_eventIndex = 0; // starts at zero; job-local
 
   int m_run = -1, m_event = -1;
   std::uint64_t m_entryIndex = 0;
+  // vertex_z is the selected crossing-0 tracking vertex for accepted events.
   float m_vertexZ = std::numeric_limits<float>::quiet_NaN();
+  float m_mbdVertexZ = std::numeric_limits<float>::quiet_NaN();
+  float m_trackingVertexZ = std::numeric_limits<float>::quiet_NaN();
+  float m_trackingMbdDeltaZ = std::numeric_limits<float>::quiet_NaN();
+  float m_jetRecoVertexZ = std::numeric_limits<float>::quiet_NaN();
+  int m_trackingVertexId = -1;
+  bool m_jet10MbdTriggerFired = false;
   float m_treeJetChargeKappa = 1.f, m_treeTrackJetMatchR = 0.4f;
   int m_nTracks = 0, m_nJets = 0;
 
