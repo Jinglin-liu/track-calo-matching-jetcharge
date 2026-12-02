@@ -9,6 +9,8 @@
 #include <vector>
 
 class PHCompositeNode;
+class TriggerSelection;
+class VertexSelection;
 class TFile;
 class TTree;
 
@@ -32,6 +34,8 @@ class JetChargeTreeMaker : public SubsysReco
   int End(PHCompositeNode* topNode) override;
 
   void setOutputFile(const std::string& name) { m_outputName = name; }
+  void setTriggerSelection(const TriggerSelection* s) { m_triggerSelection=s; }
+  void setVertexSelection(const VertexSelection* s) { m_vertexSelection=s; }
   void setTrackNode(const std::string& name) { m_trackNode = name; }
   void setJetNode(const std::string& name) { m_jetNode = name; }
   void setUseSubtractedTowers(bool value) { m_useSubtractedTowers = value; }
@@ -57,6 +61,8 @@ class JetChargeTreeMaker : public SubsysReco
   float m_jetPtMin = 0.f;
   float m_jetChargeKappa = 1.f;
   float m_trackJetMatchR = 0.4f;
+  const TriggerSelection* m_triggerSelection=nullptr;
+  const VertexSelection* m_vertexSelection=nullptr;
   TFile* m_output = nullptr;
   TTree* m_tree = nullptr;
   std::uint64_t m_eventIndex = 0; // starts at zero; job-local
@@ -64,6 +70,12 @@ class JetChargeTreeMaker : public SubsysReco
   int m_run = -1, m_event = -1;
   std::uint64_t m_entryIndex = 0;
   float m_vertexZ = std::numeric_limits<float>::quiet_NaN();
+  float m_mbdZ=std::numeric_limits<float>::quiet_NaN();
+  float m_selectedTrackVertexZ=std::numeric_limits<float>::quiet_NaN();
+  float m_deltaZ=std::numeric_limits<float>::quiet_NaN();
+  float m_jetVertexZ=std::numeric_limits<float>::quiet_NaN();
+  unsigned int m_selectedVertexId=std::numeric_limits<unsigned int>::max();
+  int m_nEligible=0,m_triggerBit=-1;
   float m_treeJetChargeKappa = 1.f, m_treeTrackJetMatchR = 0.4f;
   int m_nTracks = 0, m_nJets = 0;
 

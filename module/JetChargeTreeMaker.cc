@@ -1,4 +1,6 @@
 #include "JetChargeTreeMaker.h"
+#include "TriggerSelection.h"
+#include "VertexSelection.h"
 
 #include <calobase/RawTowerDefs.h>
 #include <calobase/RawTowerGeom.h>
@@ -75,6 +77,13 @@ int JetChargeTreeMaker::Init(PHCompositeNode*)
   BRANCH("event", m_event);
   BRANCH("event_index", m_entryIndex);
   BRANCH("vertex_z", m_vertexZ);
+  BRANCH("mbd_vertex_z",m_mbdZ);
+  BRANCH("track_vertex_z",m_selectedTrackVertexZ);
+  BRANCH("vertex_delta_z",m_deltaZ);
+  BRANCH("jet_vertex_z",m_jetVertexZ);
+  BRANCH("selected_vertex_id",m_selectedVertexId);
+  BRANCH("n_eligible_track_vertices",m_nEligible);
+  BRANCH("trigger_bit",m_triggerBit);
   BRANCH("jet_charge_kappa", m_treeJetChargeKappa);
   BRANCH("track_jet_match_r", m_treeTrackJetMatchR);
   BRANCH("n_tracks", m_nTracks);
@@ -140,6 +149,9 @@ void JetChargeTreeMaker::resetBranches()
   m_run = -1;
   m_event = -1;
   m_vertexZ = std::numeric_limits<float>::quiet_NaN();
+  m_mbdZ=m_selectedTrackVertexZ=m_deltaZ=m_jetVertexZ=std::numeric_limits<float>::quiet_NaN();
+  m_selectedVertexId=std::numeric_limits<unsigned int>::max();
+  m_nEligible=0; m_triggerBit=-1;
   m_nTracks = 0;
   m_nJets = 0;
 #define CLEAR(member) member.clear()
@@ -168,6 +180,8 @@ void JetChargeTreeMaker::resetBranches()
 int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
 {
   resetBranches();
+  if (m_vertexSelection && !m_vertexSelection->passed())
+    return Fun4AllReturnCodes::ABORTEVENT;
   m_entryIndex = m_eventIndex++;
   m_treeJetChargeKappa = m_jetChargeKappa;
   m_treeTrackJetMatchR = m_trackJetMatchR;
@@ -194,9 +208,19 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     m_event = header->get_EvtSequence();
   }
 
-  const auto* vertices = findNode::getClass<GlobalVertexMap>(topNode, "GlobalVertexMap");
-  if (vertices && !vertices->empty() && vertices->begin()->second)
-    m_vertexZ = vertices->begin()->second->get_z();
+  if (m_vertexSelection) {
+    m_mbdZ=m_vertexSelection->mbdZ();
+    m_selectedTrackVertexZ=m_vertexSelection->trackZ();
+    m_deltaZ=m_vertexSelection->deltaZ();
+    m_selectedVertexId=m_vertexSelection->vertexId();
+    m_nEligible=m_vertexSelection->eligibleTrackingVertices();
+    m_vertexZ=m_selectedTrackVertexZ;
+  } else {
+    const auto* vertices=findNode::getClass<GlobalVertexMap>(topNode,"GlobalVertexMap");
+    if (vertices && !vertices->empty() && vertices->begin()->second)
+      m_vertexZ=vertices->begin()->second->get_z();
+  }
+  if (m_triggerSelection) m_triggerBit=m_triggerSelection->triggerBit();
 
   for (const auto& [key, track] : *tracks)
   {
@@ -280,6 +304,7 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
         ? static_cast<double>(m_vertexZ) : 0.0;
   }
 
+  m_jetVertexZ=static_cast<float>(jetVertexZ);
   m_jetComponentOffset.push_back(0);
   for (auto* jet : *jets)
   {
