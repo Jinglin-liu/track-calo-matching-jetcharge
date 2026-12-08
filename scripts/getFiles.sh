@@ -11,8 +11,8 @@ dirStart=${run:0:3}
 dirEnd=$(($dirStart + 1))
 
 runSpecies=run3pp
-buildTag=ana538_2025p011_v001
-dstType=DST_TRKR_SEED
+buildTag=ana581_2026p005_v001 #ana538_2025p011_v001
+dstType=DST_TRKR_TRACKS
 
 directory=DIRECTORY
 if [[ "${runSpecies}" == "run3auau" || "${runSpecies}" == "run3pp" ]]; then

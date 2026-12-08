@@ -179,8 +179,8 @@ std::string GetRunInfo(const std::string &filename)
     return "";
 }
 
-void Fun4All_TrackCaloMatch(const int nEvents = 100,
-                const std::string inputDST = "DST_TRKR_SEED_run3pp_ana538_2025p011_v001-00079516-00000.root",
+void Fun4All_TrackCaloMatch(const int nEvents = -1,
+                const std::string inputDST = "DST_TRKR_TRACKS_run3pp_ana581_2026p005_v001-00079528-00000.root",
                 const std::string outDir = "./",
                 const int nSkip = 0,
                 const bool convertSeeds = false,
@@ -303,9 +303,9 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
     std::stringstream nice_skip;
     nice_skip << std::setw(5) << std::setfill('0') << to_string(nSkip);
 
-    if (!DoSeeding && (get_dEdx_info || get_detector_info))
+    if (DoFitting && !DoSeeding && (get_dEdx_info || get_detector_info))
     {
-        std::string clus_anacdbver = "ana538_2025p011_v001";
+        std::string clus_anacdbver = "ana538_2025p011_v001"; //XXX
         std::string clus_file = "";
         if (runspecies == "run3pp" || runspecies == "run3auau")
         {
