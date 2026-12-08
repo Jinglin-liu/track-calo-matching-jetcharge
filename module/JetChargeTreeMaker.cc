@@ -24,34 +24,54 @@
 #include <TFile.h>
 #include <TTree.h>
 
-#include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <iterator>
 #include <typeinfo>
 #include <vector>
 
 namespace
 {
-  std::vector<TrkrDefs::cluskey> clusterKeys(const SvtxTrack* track)
+  struct ClusterCounts
   {
-    std::vector<TrkrDefs::cluskey> result;
+    int mvtx = 0;
+    int intt = 0;
+    int tpc = 0;
+    int tpot = 0;
+  };
+
+  // Legacy track representations retain pointers to their fitted seeds.
+  ClusterCounts countSeedClusters(const SvtxTrack* track)
+  {
+    ClusterCounts counts;
     for (const auto* seed : {track->get_silicon_seed(), track->get_tpc_seed()})
     {
       if (!seed) continue;
-      std::copy(seed->begin_cluster_keys(), seed->end_cluster_keys(),
-                std::back_inserter(result));
+      for (auto it = seed->begin_cluster_keys(); it != seed->end_cluster_keys(); ++it)
+      {
+        switch (TrkrDefs::getTrkrId(*it))
+        {
+        case TrkrDefs::mvtxId:       ++counts.mvtx; break;
+        case TrkrDefs::inttId:       ++counts.intt; break;
+        case TrkrDefs::tpcId:        ++counts.tpc; break;
+        case TrkrDefs::micromegasId: ++counts.tpot; break;
+        default: break;
+        }
+      }
     }
-    return result;
+    return counts;
   }
 
-  int countDetector(const std::vector<TrkrDefs::cluskey>& keys, int detector)
+  // ana581 slim tracks store the counts, while older tracks expose seed keys.
+  ClusterCounts getClusterCounts(const SvtxTrack* track)
   {
-    return static_cast<int>(std::count_if(keys.begin(), keys.end(),
-      [detector](TrkrDefs::cluskey key)
-      {
-        return static_cast<int>(TrkrDefs::getTrkrId(key)) == detector;
-      }));
+    if (const auto* v5 = dynamic_cast<const SvtxTrack_v5*>(track))
+    {
+      return {static_cast<int>(v5->get_nmvtx_clusters()),
+              static_cast<int>(v5->get_nintt_clusters()),
+              static_cast<int>(v5->get_ntpc_clusters()),
+              static_cast<int>(v5->get_ntpot_clusters())};
+    }
+    return countSeedClusters(track);
   }
 }
 
@@ -247,8 +267,8 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
       const auto* slim = dynamic_cast<const SvtxTrack_v5*>(track);
       if (slim) ++nV5;
       if (track->get_tpc_seed()) ++nTpcSeedPresent;
-      const int ntpcFromSeeds = countDetector(clusterKeys(track), TrkrDefs::tpcId);
-      const int ntpcStored = slim ? static_cast<int>(slim->get_ntpc_clusters()) : -1;
+      const int ntpcFromSeeds = countSeedClusters(track).tpc;
+      const int ntpcStored = slim ? getClusterCounts(track).tpc : -1;
 
       if (printed < 5)
       {
@@ -297,19 +317,18 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
         track->get_quality() > m_trackQualityMax ||
         (m_requireCrossingZero && track->get_crossing() != 0)) continue;
 
-    const auto keys = clusterKeys(track);
-    const int ntpc = countDetector(keys, TrkrDefs::tpcId);
-    if (ntpc < m_minTpcClusters) continue;
+    const auto counts = getClusterCounts(track);
+    if (counts.tpc < m_minTpcClusters) continue;
 
     m_trackId.push_back(key);
     m_trackCharge.push_back(track->get_charge());
     m_trackCrossing.push_back(track->get_crossing());
     m_trackVertexId.push_back(track->get_vertex_id());
     m_trackNdf.push_back(static_cast<int>(track->get_ndf()));
-    m_trackNMvtx.push_back(countDetector(keys, TrkrDefs::mvtxId));
-    m_trackNIntt.push_back(countDetector(keys, TrkrDefs::inttId));
-    m_trackNTpc.push_back(ntpc);
-    m_trackNTpot.push_back(countDetector(keys, TrkrDefs::micromegasId));
+    m_trackNMvtx.push_back(counts.mvtx);
+    m_trackNIntt.push_back(counts.intt);
+    m_trackNTpc.push_back(counts.tpc);
+    m_trackNTpot.push_back(counts.tpot);
     m_trackPx.push_back(track->get_px());
     m_trackPy.push_back(track->get_py());
     m_trackPz.push_back(track->get_pz());
