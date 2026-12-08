@@ -18,6 +18,7 @@
 #include <trackbase/TrkrDefs.h>
 #include <trackbase_historic/SvtxTrack.h>
 #include <trackbase_historic/SvtxTrackMap.h>
+#include <trackbase_historic/SvtxTrack_v5.h>
 #include <trackbase_historic/TrackSeed.h>
 
 #include <TFile.h>
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <iostream>
 #include <iterator>
+#include <typeinfo>
 #include <vector>
 
 namespace
@@ -221,6 +223,71 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
       m_vertexZ=vertices->begin()->second->get_z();
   }
   if (m_triggerSelection) m_triggerBit=m_triggerSelection->triggerBit();
+
+  // Diagnostic only: compare old seed-derived TPC counts with the counts
+  // stored in slim SvtxTrack_v5 objects. Do not modify any physics cuts.
+  // Limit this to the first five selected events in each job to bound log size.
+  if (Verbosity() > 0 && m_entryIndex < 5)
+  {
+    std::size_t nPresent = 0;
+    std::size_t nV5 = 0;
+    std::size_t nTpcSeedPresent = 0;
+    std::size_t nPtPass = 0;
+    std::size_t nQualityPass = 0;
+    std::size_t nCrossingPass = 0;
+    std::size_t nSeedTpcPass = 0;
+    std::size_t nV5StoredTpcPass = 0;
+    std::size_t printed = 0;
+
+    for (const auto& [key, track] : *tracks)
+    {
+      if (!track) continue;
+      ++nPresent;
+
+      const auto* slim = dynamic_cast<const SvtxTrack_v5*>(track);
+      if (slim) ++nV5;
+      if (track->get_tpc_seed()) ++nTpcSeedPresent;
+      const int ntpcFromSeeds = countDetector(clusterKeys(track), TrkrDefs::tpcId);
+      const int ntpcStored = slim ? static_cast<int>(slim->get_ntpc_clusters()) : -1;
+
+      if (printed < 5)
+      {
+        std::cout << Name() << " track diagnostic: event=" << m_event
+                  << " track=" << key
+                  << " class=" << (slim ? "SvtxTrack_v5" : typeid(*track).name())
+                  << " pt=" << track->get_pt()
+                  << " quality=" << track->get_quality()
+                  << " crossing=" << track->get_crossing()
+                  << " tpc_seed_present=" << (track->get_tpc_seed() != nullptr)
+                  << " silicon_seed_present=" << (track->get_silicon_seed() != nullptr)
+                  << " ntpc_from_seeds=" << ntpcFromSeeds
+                  << " ntpc_from_v5=" << ntpcStored << '\n';
+        ++printed;
+      }
+
+      if (!std::isfinite(track->get_pt()) || track->get_pt() < m_trackPtMin) continue;
+      ++nPtPass;
+      if (!std::isfinite(track->get_quality()) || track->get_quality() > m_trackQualityMax) continue;
+      ++nQualityPass;
+      if (m_requireCrossingZero && track->get_crossing() != 0) continue;
+      ++nCrossingPass;
+      if (ntpcFromSeeds >= m_minTpcClusters) ++nSeedTpcPass;
+      if (slim && ntpcStored >= m_minTpcClusters) ++nV5StoredTpcPass;
+    }
+
+    std::cout << Name() << " track diagnostic cutflow: run/event="
+              << m_run << '/' << m_event
+              << " map_size=" << tracks->size()
+              << " nonnull=" << nPresent
+              << " v5=" << nV5
+              << " with_tpc_seed=" << nTpcSeedPresent
+              << " pt=" << nPtPass
+              << " quality=" << nQualityPass
+              << " crossing=" << nCrossingPass
+              << " seed_ntpc_ge_" << m_minTpcClusters << '=' << nSeedTpcPass
+              << " v5_stored_ntpc_ge_" << m_minTpcClusters << '=' << nV5StoredTpcPass
+              << '\n';
+  }
 
   for (const auto& [key, track] : *tracks)
   {
