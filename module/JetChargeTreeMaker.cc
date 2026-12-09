@@ -270,7 +270,8 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
   // Diagnostic only: compare old seed-derived TPC counts with the counts
   // stored in slim SvtxTrack_v5 objects. Do not modify any physics cuts.
   // Limit this to the first five selected events in each job to bound log size.
-  if (Verbosity() > 0 && m_entryIndex < 5)
+  // Disabled by default.
+  if (false && Verbosity() > 0 && m_entryIndex < 5)
   {
     std::size_t nPresent = 0;
     std::size_t nV5 = 0;
