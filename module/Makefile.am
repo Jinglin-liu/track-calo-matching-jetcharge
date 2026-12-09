@@ -39,6 +39,7 @@ AM_CPPFLAGS = \
 pkginclude_HEADERS = \
   JetChargeTreeMaker.h \
   TrackToCalo.h \
+  TrackVertexMembership.h \
   TriggerSelection.h \
   VertexSelection.h
 

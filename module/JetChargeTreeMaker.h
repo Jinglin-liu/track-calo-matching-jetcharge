@@ -75,6 +75,8 @@ class JetChargeTreeMaker : public SubsysReco
   float m_deltaZ=std::numeric_limits<float>::quiet_NaN();
   float m_jetVertexZ=std::numeric_limits<float>::quiet_NaN();
   unsigned int m_selectedVertexId=std::numeric_limits<unsigned int>::max();
+  int m_selectedVertexNTracks=-1; // raw size of the selected SvtxVertex track list
+  int m_nSelectedVertexTracksPassingCuts=0; // subset passing existing track cuts
   int m_nEligible=0,m_triggerBit=-1;
   float m_treeJetChargeKappa = 1.f, m_treeTrackJetMatchR = 0.4f;
   int m_nTracks = 0, m_nJets = 0;
@@ -82,6 +84,8 @@ class JetChargeTreeMaker : public SubsysReco
   std::vector<unsigned int> m_trackId;
   std::vector<int> m_trackCharge, m_trackCrossing, m_trackNdf;
   std::vector<unsigned int> m_trackVertexId;
+  // 1 = member, 0 = not a member, -1 = no selected tracking vertex.
+  std::vector<int> m_trackInSelectedVertex;
   std::vector<int> m_trackNMvtx, m_trackNIntt, m_trackNTpc, m_trackNTpot;
   std::vector<float> m_trackPx, m_trackPy, m_trackPz;
   std::vector<float> m_trackPt, m_trackEta, m_trackPhi;
