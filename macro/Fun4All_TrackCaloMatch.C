@@ -29,6 +29,8 @@
 
 #include <phool/recoConsts.h>
 
+#include <globalvertex/GlobalVertex.h>
+#include <globalvertex/GlobalVertexReco.h>
 #include <trackreco/PHActsTrackProjection.h>
 
 #include <jetbase/FastJetAlgo.h>
@@ -493,14 +495,25 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
     {
         std::cout << "Begin my calo reco" << std::endl;
 
-        if (enableEventSelection)
+        if (enableEventSelection || writeJetChargeTree)
         {
-            // Official MbdReco detects an existing MbdRawContainer and
-            // automatically enables its raw-DST processing path.
+            // Official MbdReco reuses the MBD raw container from CALOFITTING.
             se->registerSubsystem(new MbdReco());
         }
 
-        Global_Reco();
+        if (writeJetChargeTree)
+        {
+            // GlobalVertexv4::get_z() prioritizes SVTX in combined SVTX+MBD
+            // vertices. Use MBD-only global vertices for tower-jet geometry;
+            // the original SvtxVertexMap is preserved for track membership.
+            auto* globalVertex = new GlobalVertexReco("GlobalVertexReco");
+            globalVertex->setVertexType(GlobalVertex::MBD);
+            se->registerSubsystem(globalVertex);
+        }
+        else
+        {
+            Global_Reco();  // preserve the existing non-jet-charge workflow
+        }
 
         if (enableEventSelection)
         {
@@ -578,9 +591,14 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
             se->registerSubsystem(retower);
 
             auto *jetReco = new JetReco("JetReco_JetCharge");
-            jetReco->add_input(new PtCutTowerJetInput(Jet::CEMC_TOWERINFO_RETOWER, minTowerPt));
-            jetReco->add_input(new PtCutTowerJetInput(Jet::HCALIN_TOWERINFO, minTowerPt));
-            jetReco->add_input(new PtCutTowerJetInput(Jet::HCALOUT_TOWERINFO, minTowerPt));
+            auto *cemcInput = new PtCutTowerJetInput(Jet::CEMC_TOWERINFO_RETOWER, minTowerPt);
+            auto *ihcalInput = new PtCutTowerJetInput(Jet::HCALIN_TOWERINFO, minTowerPt);
+            auto *ohcalInput = new PtCutTowerJetInput(Jet::HCALOUT_TOWERINFO, minTowerPt);
+            for (auto *input : {cemcInput, ihcalInput, ohcalInput})
+                input->set_GlobalVertexType(GlobalVertex::MBD);
+            jetReco->add_input(cemcInput);
+            jetReco->add_input(ihcalInput);
+            jetReco->add_input(ohcalInput);
             jetReco->add_algo(new FastJetAlgo(Jet::ANTIKT, 0.4),
                               "AntiKt_unsubtracted_r04");
             jetReco->set_algo_node("ANTIKT");
@@ -593,6 +611,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
             // retower -> raw R=0.2 seeds -> background -> subtracted seeds
             // -> refined background -> subtracted towers -> anti-kT jets.
             HIJETS::tower_prefix = "TOWERINFO_CALIB";
+            HIJETS::do_vertex_type = true;
+            HIJETS::vertex_type = GlobalVertex::MBD;
             HIJETS::do_flow = 0;
             HIJETS::do_CS = false;
             HIJETS::is_pp = true;

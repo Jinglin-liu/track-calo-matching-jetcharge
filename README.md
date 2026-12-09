@@ -400,6 +400,23 @@ The JetChargeTree now stores `mbd_vertex_z`, `track_vertex_z`,
 `vertex_z` records selected tracking z; `jet_vertex_z` preserves the
 actual jet reconstruction geometry vertex. Track and jet cuts are unchanged.
 
+For jet-charge jobs, `GlobalVertexReco` is configured MBD-only because
+`GlobalVertexv4::get_z()` favors SVTX in a combined global vertex. All
+unsubtracted tower inputs and the HIJetReco Sub1 inputs explicitly request
+`GlobalVertex::MBD`. With event selection enabled, `jet_vertex_z` should
+match `mbd_vertex_z`; the matched jets may change compared with earlier
+outputs because their reconstructed tower directions have changed.
+
+The jet-charge tree additionally records diagnostic track membership via
+`track_in_selected_vertex` (1 = in the selected `SvtxVertex` track list,
+0 = not in it, -1 = no selected vertex), `selected_vertex_ntracks` (raw
+vertex track-list size; -1 when unavailable), and
+`n_selected_vertex_tracks_passing_cuts` (accepted tracks in that list).
+These are QA fields only: tracks outside the selected vertex are **not**
+removed from jet charge yet. Membership uses the track map key rather than
+`SvtxTrack::get_vertex_id()`, which may be reassigned by global vertex
+reconstruction. The existing `track_vertex_id` branch remains unchanged.
+
 Test on SDCC:
 
 ```bash
