@@ -72,6 +72,10 @@ acceptance scan. The four shape observables are z, signed dz, absolute dz
 and raw selected vertex track multiplicity, with ratios to the reference.
 Reference solid black, A dashed red, B dashed blue. The 2D color scales
 are logarithmic; displays are zoomed without changing stored bins.
+Multiplicity and dz distributions (including normalized shapes) use
+log-y when nonempty; vertex z, ratios, agreement, acceptance and statistics
+remain linear. Page 07 and 07b have explicit independent/common banners.
+Undefined shape statistics are labeled N/A only in affected bins.
 Scan thresholds are 0,2,3,4,5,6,8,10,15,20 cm; shape histograms and metrics
 for independent/common samples at all tested thresholds are saved.
 

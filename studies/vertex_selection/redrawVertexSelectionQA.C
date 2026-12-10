@@ -15,6 +15,9 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <iomanip>
+#include <limits>
+#include <sstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -33,16 +36,65 @@ namespace VertexQARedraw
     return *h;
   }
 
+  // Common layout for divided canvases; leave space for y titles, tick
+  // labels and the logarithmic color palette independently.
+  void formatPad(bool logY = false, bool is2D = false)
+  {
+    gPad->SetLeftMargin(.17);
+    gPad->SetRightMargin(is2D ? .18 : .05);
+    gPad->SetBottomMargin(.14);
+    gPad->SetTopMargin(.10);
+    gPad->SetLogy(logY);
+    gPad->SetLogz(is2D);
+    gPad->SetTicks(1, 1);
+  }
+
+  void formatAxes(TH1& h)
+  {
+    for (auto* axis : {h.GetXaxis(), h.GetYaxis()})
+    {
+      axis->SetTitleSize(.043);
+      axis->SetLabelSize(.034);
+      axis->CenterTitle();
+    }
+    h.GetXaxis()->SetTitleOffset(1.20);
+    h.GetYaxis()->SetTitleOffset(1.38);
+  }
+
+  double positiveMinimum(const TH1D& h)
+  {
+    double result = std::numeric_limits<double>::infinity();
+    for (int i = h.GetXaxis()->GetFirst(); i <= h.GetXaxis()->GetLast(); ++i)
+    {
+      const double y = h.GetBinContent(i);
+      if (y > 0. && y < result) result = y;
+    }
+    return result;
+  }
+
+  void drawCount(TH1D& h, bool logY)
+  {
+    formatAxes(h);
+    h.SetMaximum(); h.SetMinimum();
+    const double peak = h.GetMaximum();
+    // Empty samples should still produce a valid (linear) empty frame.
+    logY = logY && peak > 0.;
+    formatPad(logY);
+    h.SetMinimum(logY ? .5 : 0.);
+    h.SetMaximum(logY ? 3. * peak : 1.2 * std::max(1., peak));
+    h.Draw("HIST");
+  }
+
   void style(TH1D& h, int color, int line)
   {
     h.SetLineColor(color); h.SetLineWidth(2); h.SetLineStyle(line);
   }
-  void cuts(double limit, bool symmetric, double ymax)
+  void cuts(double limit, bool symmetric, double ymin, double ymax)
   {
     TLine line;
     line.SetLineColor(kGray + 2); line.SetLineStyle(3);
-    line.DrawLine(limit, 0., limit, ymax);
-    if (symmetric) line.DrawLine(-limit, 0., -limit, ymax);
+    line.DrawLine(limit, ymin, limit, ymax);
+    if (symmetric) line.DrawLine(-limit, ymin, -limit, ymax);
   }
 
   void overlay(TH1D& a, TH1D& b, std::size_t i)
@@ -50,24 +102,33 @@ namespace VertexQARedraw
     for (auto* h : {&a, &b})
     {
       h->GetXaxis()->SetRangeUser(lo[i], hi[i]);
-      h->SetMaximum(-1111);
+      h->SetMaximum(); h->SetMinimum();
+      formatAxes(*h);
     }
     style(a, red, 7); style(b, blue, 2);
-    const double ymax = 1.25 * std::max({1., a.GetMaximum(), b.GetMaximum()});
-    a.SetMaximum(ymax);
+    const double peak = std::max(a.GetMaximum(), b.GetMaximum());
+    const bool logY = i != 0 && peak > 0.;
+    formatPad(logY);
+    const double ymin = logY ? .5 : 0.;
+    const double ymax = (logY ? 4. : 1.25) * std::max(1., peak);
+    a.SetMinimum(ymin); a.SetMaximum(ymax);
     a.Draw("HIST"); b.Draw("HIST SAME");
-    TLegend legend(.48, .74, .89, .89);
+    TLegend legend(.47, .75, .94, .89);
+    legend.SetTextSize(.034);
     legend.SetBorderSize(0);
     legend.AddEntry(&a, "Highest occupancy", "l");
     legend.AddEntry(&b, "Closest to MBD", "l"); legend.DrawClone();
-    if (i < 3) cuts(i == 0 ? 10. : 6., i != 2, ymax);
+    if (i < 3) cuts(i == 0 ? 10. : 6., i != 2, ymin, ymax);
   }
 
   void draw2D(TH2D& h, double xmin, double xmax, double ymin, double ymax,
               bool diagonal = false)
   {
     h.GetXaxis()->SetRangeUser(xmin, xmax); h.GetYaxis()->SetRangeUser(ymin, ymax);
-    gPad->SetRightMargin(.16); gPad->SetLogz();
+    formatPad(false, true);
+    formatAxes(h);
+    h.GetZaxis()->SetLabelSize(.032);
+    h.SetMaximum();
     h.SetMinimum(.5); h.SetMaximum(std::max(1., h.GetMaximum()));
     h.Draw("COLZ");
     if (diagonal)
@@ -129,30 +190,44 @@ namespace VertexQARedraw
     auto* parent = gPad;
     auto* top = new TPad(("top_" + key + suffix).c_str(), "", 0., .32, 1., 1.);
     auto* bottom = new TPad(("bottom_" + key + suffix).c_str(), "", 0., 0., 1., .32);
-    top->SetBottomMargin(.025); top->SetLeftMargin(.14); top->SetRightMargin(.04);
-    bottom->SetTopMargin(.02); bottom->SetBottomMargin(.32); bottom->SetLeftMargin(.14); bottom->SetRightMargin(.04);
+    // Matching left/right margins align the shape and ratio x axes.
     top->Draw(); bottom->Draw(); top->cd();
+    formatPad();
+    top->SetBottomMargin(.025); top->SetTopMargin(.065);
+    bottom->SetLeftMargin(.17); bottom->SetRightMargin(.05);
+    bottom->SetTopMargin(.025); bottom->SetBottomMargin(.35);
+    bottom->SetLogy(false); bottom->SetLogz(false); bottom->SetTicks(1, 1);
 
     std::array<std::unique_ptr<TH1D>, 3> normalized;
-    double ymax = 0.;
+    double ymax = 0., ymin = std::numeric_limits<double>::infinity();
     for (std::size_t j = 0; j < original.size(); ++j)
     {
       normalized[j].reset(static_cast<TH1D*>(original[j]->Clone()));
       auto& h = *normalized[j]; h.SetDirectory(nullptr);
       const double sum = h.Integral(0, h.GetNbinsX() + 1);
       if (sum > 0.) h.Scale(1. / sum);
-      h.SetMaximum(-1111); h.GetXaxis()->SetRangeUser(lo[i], hi[i]);
+      h.SetMaximum(); h.SetMinimum();
+      h.GetXaxis()->SetRangeUser(lo[i], hi[i]);
+      formatAxes(h);
       h.GetXaxis()->SetLabelSize(0.); h.GetXaxis()->SetTitle("");
       h.GetYaxis()->SetTitle("Fraction of events");
-      h.GetYaxis()->SetTitleOffset(1.35);
+      h.GetYaxis()->SetTitleOffset(1.25);
       style(h, colors[j], lines[j]);
       ymax = std::max(ymax, h.GetMaximum());
+      ymin = std::min(ymin, positiveMinimum(h));
     }
-    TLegend legend(.49, .68, .95, .94);
+    // Keep z linear; reveal tails of dz and occupancy on a log scale.
+    // Determine the floor across all three visible normalized histograms.
+    const bool logY = i != 0 && ymax > 0. && std::isfinite(ymin);
+    top->SetLogy(logY);
+    const double plotMin = logY ? .5 * ymin : 0.;
+    const double plotMax = logY ? 5. * ymax : std::max(1.e-6, 1.35 * ymax);
+    TLegend legend(.49, .70, .94, .93);
     legend.SetBorderSize(0); legend.SetTextSize(.035);
     for (std::size_t j = 0; j < normalized.size(); ++j)
     {
-      normalized[j]->SetMaximum(std::max(1.e-6, 1.35 * ymax));
+      normalized[j]->SetMinimum(plotMin);
+      normalized[j]->SetMaximum(plotMax);
       auto* drawn = normalized[j]->DrawCopy(j ? "HIST SAME" : "HIST");
       const std::string label = std::string(labels[j]) + " (N=" +
                                 std::to_string(static_cast<long long>(original[j]->GetEntries())) + ")";
@@ -171,10 +246,12 @@ namespace VertexQARedraw
       }
     auto* frame = bottom->DrawFrame(lo[i], 0., hi[i], 1.05 * ratioMax);
     frame->GetXaxis()->SetTitle(ref.GetXaxis()->GetTitle());
-    frame->GetXaxis()->SetTitleSize(.12); frame->GetXaxis()->SetLabelSize(.10);
+    frame->GetXaxis()->CenterTitle(); frame->GetYaxis()->CenterTitle();
+    frame->GetXaxis()->SetTitleSize(.105); frame->GetXaxis()->SetLabelSize(.085);
+    frame->GetXaxis()->SetTitleOffset(1.05);
     frame->GetYaxis()->SetTitle("Multi / single");
-    frame->GetYaxis()->SetTitleSize(.095); frame->GetYaxis()->SetTitleOffset(.65);
-    frame->GetYaxis()->SetLabelSize(.085); frame->GetYaxis()->SetNdivisions(505);
+    frame->GetYaxis()->SetTitleSize(.09); frame->GetYaxis()->SetTitleOffset(.68);
+    frame->GetYaxis()->SetLabelSize(.08); frame->GetYaxis()->SetNdivisions(505);
     TLine line; line.SetLineStyle(3); line.DrawLine(lo[i], 1., hi[i], 1.);
     if (ra.GetN()) ra.DrawClone("P SAME");
     if (rb.GetN()) rb.DrawClone("P SAME");
@@ -184,23 +261,53 @@ namespace VertexQARedraw
   void shapes(TFile& f, const std::string& key, const char* title, const std::string& path)
   {
     TCanvas c(("shapes_" + key).c_str(), title, 1500, 1100);
-    c.Divide(2, 2);
-    for (std::size_t i = 0; i < obs.size(); ++i) { c.cd(i + 1); shapePanel(f, key, i); }
+    // Canvas window titles are not visible in saved PNGs. Reserve an
+    // explicit banner so independent/common samples are clearly identified.
+    c.cd();
+    TLatex heading;
+    heading.SetTextAlign(22); heading.SetTextSize(.025);
+    heading.DrawLatexNDC(.5, .977, title);
+    auto* body = new TPad(("body_" + key).c_str(), "", 0., 0., 1., .95);
+    body->Draw(); body->Divide(2, 2);
+    for (std::size_t i = 0; i < obs.size(); ++i)
+    {
+      body->cd(i + 1); shapePanel(f, key, i);
+    }
     c.SaveAs(path.c_str());
   }
 
   void metric(TFile& f, const std::string& name, const char* title)
   {
-    auto& h = get(f, name);
-    h.SetTitle(title);
-    h.SetMinimum(0.);
-    h.SetMaximum(std::max(.01, 1.28 * h.GetMaximum()));
-    h.SetFillColor(kAzure - 9);
-    h.GetXaxis()->LabelsOption("v");
-    gPad->SetBottomMargin(.22);
-    h.Draw("HIST TEXT0");
-    TLatex note; note.SetTextSize(.033);
-    note.DrawLatexNDC(.12, .93, "Undefined values omitted (-1 in file)");
+    const auto& source = get(f, name);
+    // Draw from a copy: invalid sentinels must not appear as negative
+    // bars or as a numeric zero. The saved histogram is unchanged.
+    std::unique_ptr<TH1D> h(static_cast<TH1D*>(source.Clone()));
+    h->SetDirectory(nullptr);
+    h->SetTitle(title);
+    for (int i = 1; i <= h->GetNbinsX(); ++i)
+      if (!std::isfinite(source.GetBinContent(i)) || source.GetBinContent(i) < 0.)
+        h->SetBinContent(i, 0.);
+    h->SetMinimum(0.); h->SetMaximum();
+    const double ymax = std::max(.01, 1.28 * h->GetMaximum());
+    h->SetMaximum(ymax);
+    h->SetFillColor(kAzure - 9);
+    formatPad();
+    formatAxes(*h);
+    h->GetXaxis()->LabelsOption("v");
+    gPad->SetBottomMargin(.23);
+    h->DrawCopy("HIST");
+    TLatex note;
+    note.SetTextSize(.029); note.SetTextAlign(21);
+    for (int i = 1; i <= h->GetNbinsX(); ++i)
+    {
+      const double v = source.GetBinContent(i);
+      const bool valid = std::isfinite(v) && v >= 0.;
+      std::ostringstream label;
+      if (valid) label << std::setprecision(3) << v;
+      else label << "N/A";
+      note.DrawLatex(h->GetBinCenter(i), (valid ? v : 0.) + .025 * ymax,
+                     label.str().c_str());
+    }
   }
 
   TGraph scanGraph(const TH1D& h, int color, int line, int marker)
@@ -219,9 +326,11 @@ namespace VertexQARedraw
     auto a = scanGraph(get(f, multi ? "scan_multi_a" : "scan_all_a"), red, 7, 20);
     auto b = scanGraph(get(f, multi ? "scan_multi_b" : "scan_all_b"), blue, 2, 24);
     auto r = scanGraph(get(f, "scan_ref"), kBlack, 1, 21);
+    formatPad();
     auto* frame = gPad->DrawFrame(0., 0., 20.5, 1.08);
     frame->SetTitle(multi ? "Multi-vertex and single reference;Maximum |#Deltaz| [cm];Efficiency"
                          : "All eligible nonempty winners;Maximum |#Deltaz| [cm];Efficiency");
+    formatAxes(*frame);
     TLegend legend(.45, .16, .89, .39);
     legend.SetBorderSize(0);
     if (a.GetN()) legend.AddEntry(a.DrawClone("LP SAME"), "Highest occupancy", "lp");
@@ -238,6 +347,7 @@ void redrawVertexSelectionQA(const char* input, const char* outDir = "redraw")
   try
   {
     gStyle->SetOptStat(0); gStyle->SetPaintTextFormat(".3g");
+    gStyle->SetTitleFontSize(.044);
     TH1::AddDirectory(false);
     TFile f(input, "READ");
     auto* version = dynamic_cast<TParameter<int>*>(f.Get("zfirst_study_version"));
@@ -251,7 +361,7 @@ void redrawVertexSelectionQA(const char* input, const char* outDir = "redraw")
     const std::array<const char*, 5> names{"mbd_z", "finite_mbd", "before_z", "eligible", "within6"};
     for (std::size_t i = 0; i < names.size(); ++i)
     {
-      overview.cd(i + 1); get(f, names[i]).Draw("HIST");
+      overview.cd(i + 1); drawCount(get(f, names[i]), i != 0);
     }
     overview.cd(6); draw2D(get<TH2D>(f, "compare_counts"), -.5, 20.5, -.5, 20.5, true);
     overview.SaveAs((dir + "/01_vertex_multiplicities.png").c_str());
@@ -264,19 +374,32 @@ void redrawVertexSelectionQA(const char* input, const char* outDir = "redraw")
     for (std::size_t i = 0; i < names2.size(); ++i)
     {
       agreement.cd(i + 1);
-      auto& h = get(f, names2[i]); h.SetMaximum(1.2 * std::max(1., h.GetMaximum()));
+      auto& h = get(f, names2[i]);
+      formatPad(); formatAxes(h);
+      h.GetXaxis()->SetLabelSize(.033);
+      h.SetMinimum(0.); h.SetMaximum(1.25 * std::max(1., h.GetMaximum()));
       h.Draw("HIST TEXT0");
     }
     agreement.SaveAs((dir + "/04_agreement_acceptance.png").c_str());
     TCanvas full("full", "Full acceptance", 1200, 500);
     full.Divide(2, 1);
-    full.cd(1); get(f, "full_acceptance").Draw("HIST TEXT0");
-    full.cd(2); get(f, "full_acceptance_multi").Draw("HIST TEXT0");
+    const std::array<const char*, 2> fullNames{"full_acceptance", "full_acceptance_multi"};
+    for (std::size_t i = 0; i < fullNames.size(); ++i)
+    {
+      full.cd(i + 1); formatPad();
+      auto& h = get(f, fullNames[i]); formatAxes(h);
+      h.GetXaxis()->SetLabelSize(.030);
+      h.SetMinimum(0.); h.SetMaximum(1.25 * std::max(1., h.GetMaximum()));
+      h.Draw("HIST TEXT0");
+    }
     full.SaveAs((dir + "/05_full_acceptance.png").c_str());
 
-    shapes(f, "pre", "Common nonempty winners before distance cut", dir + "/06_shapes_no_dz_cut.png");
-    shapes(f, "independent_6", "Independent 6 cm accepted samples", dir + "/07_shapes_dz6.png");
-    shapes(f, "common_6", "Common 6 cm accepted sample", dir + "/07b_shapes_dz6_common.png");
+    shapes(f, "pre", "No #Deltaz cut: same multi-vertex events, both winners nonempty",
+           dir + "/06_shapes_no_dz_cut.png");
+    shapes(f, "independent_6", "|#Deltaz| #leq 6 cm: each method passes independently",
+           dir + "/07_shapes_dz6.png");
+    shapes(f, "common_6", "|#Deltaz| #leq 6 cm: both methods pass on the same events",
+           dir + "/07b_shapes_dz6_common.png");
 
     TCanvas stats("shape_stats", "Shape agreement statistics", 1500, 1000);
     stats.Divide(3, 2);
