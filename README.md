@@ -9,6 +9,8 @@ For the active Run25 jet-charge workflow, see
 [analysis/README_JET_CHARGE_PLOTTING.md](analysis/README_JET_CHARGE_PLOTTING.md)
 (TChain production QA and separate histogram-making/drawing macros),
 and [scripts/CONDOR_TRACKCALO_TEST.md](scripts/CONDOR_TRACKCALO_TEST.md).
+For ana585 migration, production-specific lists, CDB selection and validation,
+see [scripts/RUN25_PRODUCTION_VALIDATION.md](scripts/RUN25_PRODUCTION_VALIDATION.md).
 The TrackToCalo-only examples below document the older teaching workflow;
 the current jet-charge Condor examples disable TrackToCalo.
 
@@ -220,9 +222,9 @@ analysis starting points rather than universal recommendations.
 
 ### Create input lists
 
-For a high-level tracking DST, edit the configuration block in
-`scripts/getFiles.sh`
-and run, for example:
+For a high-level tracking DST, pass the production tag to
+`scripts/getFiles.sh` (see the Run25 production guide). The one-argument
+legacy ana581 mode is retained:
 
 ```bash
 ./scripts/getFiles.sh 79516
@@ -231,7 +233,7 @@ and run, for example:
 This creates lists such as:
 
 ```text
-fileLists/file_run79516_00.list
+fileLists/run79516/file_run79516_00.list
 ```
 
 Use `scripts/getFiles_rawhit.sh` only if the exercise is intended to start from

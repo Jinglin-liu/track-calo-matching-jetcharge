@@ -192,7 +192,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
                 const double minTowerPt = 0.0,
                 const bool enableEventSelection = true,
                 const std::string triggerName = "Jet 10 GeV + MBD NS >= 1",
-                const bool requireVertexMembership = true)
+                const bool requireVertexMembership = true,
+                const std::string cdbTag = "calo003")
 {
     // Nominal vertex charge requires a valid event-selected tracking vertex.
     if (writeJetChargeTree && requireVertexMembership && !enableEventSelection)
@@ -286,7 +287,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
     rc->set_uint64Flag("TIMESTAMP", runnumber);
 
     Enable::CDB = true;
-    rc->set_StringFlag("CDB_GLOBALTAG", "newcdbtag");
+    rc->set_StringFlag("CDB_GLOBALTAG", cdbTag);
+    std::cout << "CDB_GLOBALTAG: " << cdbTag << std::endl;
     rc->set_uint64Flag("TIMESTAMP", runnumber);
 
     TriggerSelection* triggerSelection = nullptr;
@@ -745,6 +747,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
     se->run(nEvents);
     se->End();
     se->PrintTimer();
+    std::cout << "CDB Files used:" << std::endl;
+    CDBInterface::instance()->Print();
 
     delete se;
 

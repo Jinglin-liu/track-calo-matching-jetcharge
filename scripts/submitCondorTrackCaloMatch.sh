@@ -19,13 +19,17 @@ submit_file="$script_dir/myCondor_TrackCaloMatch.job"
 submit=false
 runs=()
 groups=()
+build_tag=""
+cdb_tag=""
 
 usage() {
   cat <<'EOF'
-Usage: bash scripts/submitCondorTrackCaloMatch.sh [--run RUN] [--group NN] [--submit]
+Usage: bash scripts/submitCondorTrackCaloMatch.sh [--run RUN] [--build-tag TAG] [--cdb-tag TAG] [--group NN] [--submit]
 
 Options:
   --run RUN       Run number, repeatable (default: 79516).
+  --build-tag TAG Select fileLists/TAG/runRUN (default: legacy fileLists/runRUN).
+  --cdb-tag TAG   Override CdbTag in the job template (default: template value).
   --group NN      Two-digit file-list group, repeatable (default: all).
   --submit        Actually submit jobs. Without this: preflight and preview only.
   -h, --help      Show this message.
@@ -33,8 +37,8 @@ Options:
 Only file_run<run>_<NN>.list is accepted, e.g. file_run79516_00.list.
 Files such as file_run79516_00_test.list and _100Test.list are excluded.
 The .job template controls JetMode, minTowerPt, base OutDir and memory settings.
-The driver appends _run<run> to OutDir in each temporary submit file.
-Each line in a numbered list is: EVENTS DST_BASENAME SKIP.
+The driver appends _<tracking tag>_$(CdbTag)_run<run> to OutDir.
+Each line in a numbered list is: EVENTS DST_PATH_OR_BASENAME SKIP.
 EOF
 }
 
@@ -43,7 +47,17 @@ while (($#)); do
     --run)
       (($# >= 2)) || { echo "Missing argument for --run" >&2; exit 2; }
       [[ "$2" =~ ^[0-9]{5,8}$ ]] || { echo "Invalid run number: $2" >&2; exit 2; }
-      runs+=("$2")
+      runs+=("$((10#$2))")
+      shift 2
+      ;;
+    --build-tag|--cdb-tag)
+      (($# >= 2)) || { echo "Missing argument for $1" >&2; exit 2; }
+      [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "Invalid tag: $2" >&2; exit 2; }
+      if [[ "$1" == --build-tag ]]; then
+        build_tag=$2
+      else
+        cdb_tag=$2
+      fi
       shift 2
       ;;
     --group)
@@ -79,11 +93,15 @@ cd "$repo_dir"
 shopt -s nullglob
 selected=()
 selected_runs=()
+selected_tags=()
 counts=()
 total_jobs=0
 
 for run in "${runs[@]}"; do
   list_dir="$repo_dir/fileLists/run${run}"
+  if [[ -n "$build_tag" ]]; then list_dir="$repo_dir/fileLists/${build_tag}/run${run}"; fi
+  run_tag=""
+  run_stream=""
   [[ -d "$list_dir" ]] || { echo "Input directory missing: $list_dir" >&2; exit 1; }
   # The bracket expression restricts matches to exactly two digits; *_test
   # and *_100Test cannot match even if they exist in the same directory.
@@ -103,29 +121,54 @@ for run in "${runs[@]}"; do
     fi
 
     printf -v padded_run '%08d' "$((10#$run))"
-    # Check the same three columns consumed by the submit-file queue:
-    # events, tracking DST basename, skip. Validate embedded run number.
-    job_count=$(awk -v run="$padded_run" '
+    # Validate filenames, the requested run and production; accept legacy
+    # basenames and absolute paths, but do not silently mix streams.
+    validation=$(awk -v run="$padded_run" -v wanted="$build_tag" -v group="$group" '
       /^[[:space:]]*($|#)/ { next }
       {
-        if (NF != 3 || $1 !~ /^[0-9]+$/ || $1+0 <= 0 ||
-            $3 !~ /^[0-9]+$/ || $2 !~ /^DST_TRKR_.*[.]root$/ ||
-            index($2, "-" run "-") == 0) {
-          printf "Invalid queue row %s:%d: %s\n", FILENAME, FNR, $0 > "/dev/stderr"
+        file=$2
+        sub(/^.*\//, "", file)
+        valid=(NF==3 && $1 ~ /^[0-9]+$/ && $1+0>0 &&
+          $3 ~ /^[0-9]+$/ &&
+          ($2==file || substr($2,1,1)=="/") &&
+          file ~ /^DST_TRKR_[A-Z0-9_]+_run[0-9]+(pp|auau)_[A-Za-z0-9_]+-[0-9]+-[0-9]+[.]root$/)
+        prefix=file
+        sub(/-[0-9]+-[0-9]+[.]root$/, "", prefix)
+        tag=prefix
+        sub(/^.*_run[0-9]+(pp|auau)_/, "", tag)
+        segment=file
+        sub(/^.*-/, "", segment)
+        sub(/[.]root$/, "", segment)
+        if (!valid || length(segment)!=5 || substr(segment,1,2)!=group ||
+            file !~ ("-" run "-" segment "[.]root$") ||
+            (wanted!="" && tag!=wanted) ||
+            (n>0 && (tag!=firsttag || prefix!=firstprefix)) ||
+            seen[file SUBSEP $3]++) {
+          printf "Invalid, mixed or duplicate queue row %s:%d: %s\n", FILENAME, FNR, $0 > "/dev/stderr"
           errors++
         } else {
+          firsttag=tag
+          firstprefix=prefix
           n++
         }
       }
       END {
-        if (n == 0) { print "Input file list is empty" > "/dev/stderr"; errors++ }
+        if (n==0) { print "Input file list is empty" > "/dev/stderr"; errors++ }
         if (errors) exit 1
-        print n
+        print n, firsttag, firstprefix
       }
     ' "$path") || exit 1
+    read -r job_count list_tag list_stream <<< "$validation"
+    if [[ -n "$run_tag" && ( "$run_tag" != "$list_tag" || "$run_stream" != "$list_stream" ) ]]; then
+      echo "Mixed tracking productions or DST types for run $run" >&2
+      exit 1
+    fi
+    run_tag=$list_tag
+    run_stream=$list_stream
 
     selected+=("$path")
     selected_runs+=("$run")
+    selected_tags+=("$list_tag")
     counts+=("$job_count")
     ((total_jobs += job_count))
     ((matched_for_run += 1))
@@ -145,14 +188,26 @@ trap 'rm -f "$temp_job"' EXIT
 make_submit_file() {
   local input_list=$1
   local run=$2
+  local tag=$3
 
   # Only the temporary submit description is changed. Every group of the
   # same run shares one output directory, while different runs are separate.
-  awk -v input_list="$input_list" -v run="$run" '
+  awk -v input_list="$input_list" -v run="$run" -v tag="$tag" -v cdb="$cdb_tag" -v repo="$repo_dir" '
     tolower($0) ~ /^[[:space:]]*outdir[[:space:]]*=/ {
       sub(/[[:space:]]*$/, "", $0)
-      print $0 "_run" run
+      print $0 "_" tag "_$(CdbTag)_run" run
       found_outdir++
+      next
+    }
+    tolower($0) ~ /^[[:space:]]*repodir[[:space:]]*=/ {
+      print "RepoDir = " repo
+      found_repo++
+      next
+    }
+    tolower($0) ~ /^[[:space:]]*cdbtag[[:space:]]*=/ {
+      if (cdb!="") print "CdbTag = " cdb
+      else print
+      found_cdb++
       next
     }
     tolower($0) ~ /^[[:space:]]*queue[[:space:]]+events,file,skip[[:space:]]+from[[:space:]]/ {
@@ -162,8 +217,8 @@ make_submit_file() {
     }
     { print }
     END {
-      if (found_outdir != 1 || found_queue != 1) {
-        print "Expected exactly one OutDir and queue events,file,skip from line" > "/dev/stderr"
+      if (found_outdir != 1 || found_queue != 1 || found_repo != 1 || found_cdb != 1) {
+        print "Expected exactly one OutDir, RepoDir, CdbTag and queue line" > "/dev/stderr"
         exit 1
       }
     }
@@ -171,15 +226,16 @@ make_submit_file() {
 }
 
 # Preflight the submit-file template before any jobs are submitted.
-make_submit_file "${selected[0]}" "${selected_runs[0]}"
+make_submit_file "${selected[0]}" "${selected_runs[0]}" "${selected_tags[0]}"
 echo "Submit template: $submit_file"
 echo "Run(s): ${runs[*]}"
+echo "Tracking production: ${build_tag:-inferred from legacy lists}"
 echo "Groups: ${#selected[@]}"
 echo "Total Condor jobs (queue rows): $total_jobs"
 echo "Settings from submit template (OutDir is a base path):"
-grep -Ei '^[[:space:]]*(JetMode|minTowerPt|OutDir|arguments)[[:space:]]*=' "$submit_file" || true
+grep -Ei '^[[:space:]]*(JetMode|minTowerPt|CdbTag|OutDir|RepoDir|arguments)[[:space:]]*=' "$temp_job" || true
 for i in "${!selected[@]}"; do
-  echo "  Run ${selected_runs[i]}, ${selected[i]##*/}: ${counts[i]} jobs"
+  echo "  Run ${selected_runs[i]}, ${selected[i]##*/} (${selected_tags[i]}): ${counts[i]} jobs"
 done
 
 if [[ "$submit" != true ]]; then
@@ -197,7 +253,7 @@ command -v condor_submit >/dev/null || {
 mkdir -p "$repo_dir/log" "$repo_dir/root" "/tmp/$(id -un)"
 echo "Submitting ${#selected[@]} groups ($total_jobs jobs)."
 for i in "${!selected[@]}"; do
-  make_submit_file "${selected[i]}" "${selected_runs[i]}"
+  make_submit_file "${selected[i]}" "${selected_runs[i]}" "${selected_tags[i]}"
   echo "Submitting Run ${selected_runs[i]}, ${selected[i]##*/} (${counts[i]} jobs)"
   condor_submit "$temp_job"
 done

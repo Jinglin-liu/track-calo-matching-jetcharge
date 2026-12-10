@@ -51,6 +51,12 @@ enableEventSelection=${9:-true}
 triggerName=${10:-Jet 10 GeV + MBD NS >= 1}
 # Optional argument 11 overrides the HTCondor environment configuration.
 requireVertexMembership=${11:-${TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP:-true}}
+cdbTag=${12:-${TRACKCALO_CDB_TAG:-calo003}}
+if [[ ! "$cdbTag" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+  echo "ERROR: invalid CDB tag: $cdbTag" >&2
+  exit 1
+fi
+echo "CDB_GLOBALTAG: $cdbTag"
 if [[ "$requireVertexMembership" != true && "$requireVertexMembership" != false ]]; then
   echo 'ERROR: vertex membership must be true or false (argument 11)' >&2
   exit 1
@@ -102,6 +108,10 @@ fi
 
 if [[ "$inDst" == *.root ]]; then
   if [[ ! -f "$inDst" ]]; then
+    if [[ "$inDst" == /* ]]; then
+      echo "ERROR: absolute DST path does not exist: $inDst" >&2
+      exit 1
+    fi
     getinputfiles.pl "$inDst" || exit 1
   fi
 elif [[ "$inDst" == *.list ]]; then
@@ -112,7 +122,7 @@ fi
 #printenv
 
 echo running: runTrackCaloMatch.sh $*
-root.exe -q -b "Fun4All_TrackCaloMatch.C(${nEvents},\"${inDst}\",\"${outDir}\",${nSkip},false,${writeJetChargeTree},\"${jetMode}\",${enableTrackToCalo},${minTowerPt},${enableEventSelection},\"${triggerName}\",${requireVertexMembership})"
+root.exe -q -b "Fun4All_TrackCaloMatch.C(${nEvents},\"${inDst}\",\"${outDir}\",${nSkip},false,${writeJetChargeTree},\"${jetMode}\",${enableTrackToCalo},${minTowerPt},${enableEventSelection},\"${triggerName}\",${requireVertexMembership},\"${cdbTag}\")"
 status=$?
 
 echo "ROOT exit status: $status"

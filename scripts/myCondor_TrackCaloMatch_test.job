@@ -30,5 +30,8 @@ JetMode               = unsubtracted
 minTowerPt            = 0.0
 arguments             = $(events) $(file) $(OutDir) $(skip) true $(JetMode) false $(minTowerPt)
 
-# The input is a DST basename; the wrapper uses getinputfiles.pl to resolve it.
+# Absolute DST paths and legacy basenames are accepted.
+# Explicit tag for this test; override with CdbTag=newcdbtag if needed.
+CdbTag                = calo003
+environment           = "TRACKCALO_CDB_TAG=$(CdbTag)"
 queue events,file,skip from $(RepoDir)/fileLists/file_run79516_00.list
