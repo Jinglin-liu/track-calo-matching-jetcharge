@@ -191,8 +191,18 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
                 const bool enableTrackToCalo = false,
                 const double minTowerPt = 0.0,
                 const bool enableEventSelection = true,
-                const std::string triggerName = "Jet 10 GeV + MBD NS >= 1")
+                const std::string triggerName = "Jet 10 GeV + MBD NS >= 1",
+                const bool requireVertexMembership = true)
 {
+    // Nominal vertex charge requires a valid event-selected tracking vertex.
+    if (writeJetChargeTree && requireVertexMembership && !enableEventSelection)
+    {
+        std::cerr << "Vertex-associated nominal jet charge requires "
+                  << "enableEventSelection=true. Pass requireVertexMembership=false "
+                  << "for a non-selected legacy run." << std::endl;
+        gSystem->Exit(1);
+        return;
+    }
     if (writeJetChargeTree && jetMode != "unsubtracted" && jetMode != "sub1")
     {
         std::cerr << "Invalid jetMode: " << jetMode << std::endl;
@@ -674,6 +684,11 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         jetTree->setOutputFile(jetTreePath);
         jetTree->setTriggerSelection(triggerSelection);
         jetTree->setVertexSelection(vertexSelection);
+        // Both charge variants are saved; this controls only the nominal alias.
+        jetTree->setRequireVertexMembership(requireVertexMembership);
+        std::cout << "Nominal jet charge: "
+                  << (requireVertexMembership ? "selected-vertex tracks" : "all accepted tracks")
+                  << std::endl;
         const std::string jetNode = (jetMode == "unsubtracted")
             ? "AntiKt_unsubtracted_r04"
             : (minTowerPt > 0.0 ? "AntiKt_Tower_r04_Sub1_PtCut"

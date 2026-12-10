@@ -32,6 +32,10 @@ log                   = /tmp/jlnliu/trackcalomatch_prod-$(Cluster)-$(Process).lo
 # Jet pT >= 5 GeV/c and track pT >= 0.5 GeV/c are configured in the ROOT macro.
 JetMode               = unsubtracted
 minTowerPt            = 0.0
+# Only jet_charge_nominal follows this choice; both charges are always saved.
+# getenv=False: explicitly propagate it to the wrapper with environment.
+VertexMembershipNominal = true
+environment           = "TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP=$(VertexMembershipNominal)"
 arguments             = $(events) $(file) $(OutDir) $(skip) true $(JetMode) false $(minTowerPt)
 
 # The input is a DST basename; the wrapper uses getinputfiles.pl to resolve it.

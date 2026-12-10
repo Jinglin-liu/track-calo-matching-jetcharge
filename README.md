@@ -417,6 +417,41 @@ removed from jet charge yet. Membership uses the track map key rather than
 `SvtxTrack::get_vertex_id()`, which may be reassigned by global vertex
 reconstruction. The existing `track_vertex_id` branch remains unchanged.
 
+### Configurable vertex-associated jet charge
+
+Both definitions share the same calorimeter jets, the same DeltaR < 0.4
+nearest-axis assignments, and the same original accepted-track selection:
+
+- `jet_charge`, `jet_charge_numerator`, and `jet_n_matched_tracks`
+  **always** include every accepted geometrically matched track, preserving
+  their previous meaning.
+- `jet_charge_vertex`, `jet_charge_numerator_vertex`, and
+  `jet_n_matched_tracks_vertex` use only matched tracks with
+  `track_in_selected_vertex == 1`. If the selected vertex exists but has
+  no matched tracks, its jet charge is zero. Without a selected vertex,
+  charge and numerator are NaN and matched multiplicity is -1.
+- `jet_charge_nominal` selects one of these results according to the
+  event-level `require_vertex_membership_nominal` branch (0 = all tracks,
+  1 = selected-vertex members). Neither flag setting changes `jet_charge`.
+
+In the Run25 macro and wrapper, the default nominal definition is now
+**selected-vertex associated** when event selection is on. Both charges are
+written regardless of this choice. The optional 11th argument to
+`Fun4All_TrackCaloMatch.C` and `runTrackCaloMatch.sh` is the boolean
+`requireVertexMembership`, e.g.:
+
+```bash
+./scripts/runTrackCaloMatch.sh 100 DST_TRKR_TRACKS_run3pp_ana581_2026p005_v001-00079528-39555.root root/vertexcharge_test 0 true unsubtracted false 0.0 true "Jet 10 GeV + MBD NS >= 1" true
+```
+
+Set the final argument to `false` for an all-track nominal charge.
+For Condor, change `VertexMembershipNominal = true` to `false` in
+`scripts/myCondor_TrackCaloMatch.job`; its explicit environment setting
+`TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP` works with `getenv=False`.
+Without event selection, choose `false` explicitly because there is
+no selected tracking vertex. Use a **new output directory** when testing
+this revision to avoid overwriting previous group-00 results.
+
 Test on SDCC:
 
 ```bash
