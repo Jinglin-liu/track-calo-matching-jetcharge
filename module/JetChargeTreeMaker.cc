@@ -1,4 +1,7 @@
 #include "JetChargeTreeMaker.h"
+#include "TrackVertexMembership.h"
+#include "TriggerSelection.h"
+#include "VertexSelection.h"
 
 #include <calobase/RawTowerDefs.h>
 #include <calobase/RawTowerGeom.h>
@@ -9,6 +12,7 @@
 #include <fun4all/Fun4AllReturnCodes.h>
 #include <globalvertex/GlobalVertex.h>
 #include <globalvertex/GlobalVertexMap.h>
+#include <globalvertex/SvtxVertexMap.h>
 #include <jetbase/Jet.h>
 #include <jetbase/JetContainer.h>
 #include <phool/PHCompositeNode.h>
@@ -16,38 +20,60 @@
 #include <trackbase/TrkrDefs.h>
 #include <trackbase_historic/SvtxTrack.h>
 #include <trackbase_historic/SvtxTrackMap.h>
+#include <trackbase_historic/SvtxTrack_v5.h>
 #include <trackbase_historic/TrackSeed.h>
 
 #include <TFile.h>
 #include <TTree.h>
 
-#include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <iterator>
+#include <typeinfo>
 #include <vector>
 
 namespace
 {
-  std::vector<TrkrDefs::cluskey> clusterKeys(const SvtxTrack* track)
+  struct ClusterCounts
   {
-    std::vector<TrkrDefs::cluskey> result;
+    int mvtx = 0;
+    int intt = 0;
+    int tpc = 0;
+    int tpot = 0;
+  };
+
+  // Legacy track representations retain pointers to their fitted seeds.
+  ClusterCounts countSeedClusters(const SvtxTrack* track)
+  {
+    ClusterCounts counts;
     for (const auto* seed : {track->get_silicon_seed(), track->get_tpc_seed()})
     {
       if (!seed) continue;
-      std::copy(seed->begin_cluster_keys(), seed->end_cluster_keys(),
-                std::back_inserter(result));
+      for (auto it = seed->begin_cluster_keys(); it != seed->end_cluster_keys(); ++it)
+      {
+        switch (TrkrDefs::getTrkrId(*it))
+        {
+        case TrkrDefs::mvtxId:       ++counts.mvtx; break;
+        case TrkrDefs::inttId:       ++counts.intt; break;
+        case TrkrDefs::tpcId:        ++counts.tpc; break;
+        case TrkrDefs::micromegasId: ++counts.tpot; break;
+        default: break;
+        }
+      }
     }
-    return result;
+    return counts;
   }
 
-  int countDetector(const std::vector<TrkrDefs::cluskey>& keys, int detector)
+  // ana581 slim tracks store the counts, while older tracks expose seed keys.
+  ClusterCounts getClusterCounts(const SvtxTrack* track)
   {
-    return static_cast<int>(std::count_if(keys.begin(), keys.end(),
-      [detector](TrkrDefs::cluskey key)
-      {
-        return static_cast<int>(TrkrDefs::getTrkrId(key)) == detector;
-      }));
+    if (const auto* v5 = dynamic_cast<const SvtxTrack_v5*>(track))
+    {
+      return {static_cast<int>(v5->get_nmvtx_clusters()),
+              static_cast<int>(v5->get_nintt_clusters()),
+              static_cast<int>(v5->get_ntpc_clusters()),
+              static_cast<int>(v5->get_ntpot_clusters())};
+    }
+    return countSeedClusters(track);
   }
 }
 
@@ -75,14 +101,26 @@ int JetChargeTreeMaker::Init(PHCompositeNode*)
   BRANCH("event", m_event);
   BRANCH("event_index", m_entryIndex);
   BRANCH("vertex_z", m_vertexZ);
+  BRANCH("mbd_vertex_z",m_mbdZ);
+  BRANCH("track_vertex_z",m_selectedTrackVertexZ);
+  BRANCH("vertex_delta_z",m_deltaZ);
+  BRANCH("jet_vertex_z",m_jetVertexZ);
+  BRANCH("selected_vertex_id",m_selectedVertexId);
+  BRANCH("selected_vertex_ntracks",m_selectedVertexNTracks);
+  BRANCH("n_selected_vertex_tracks_passing_cuts",m_nSelectedVertexTracksPassingCuts);
+  BRANCH("n_eligible_track_vertices",m_nEligible);
+  BRANCH("trigger_bit",m_triggerBit);
   BRANCH("jet_charge_kappa", m_treeJetChargeKappa);
   BRANCH("track_jet_match_r", m_treeTrackJetMatchR);
+  // 0: all matched tracks; 1: only selected-vertex members.
+  BRANCH("require_vertex_membership_nominal", m_treeRequireVertexMembership);
   BRANCH("n_tracks", m_nTracks);
   BRANCH("n_jets", m_nJets);
   BRANCH("track_id", m_trackId);
   BRANCH("track_charge", m_trackCharge);
   BRANCH("track_crossing", m_trackCrossing);
   BRANCH("track_vertex_id", m_trackVertexId);
+  BRANCH("track_in_selected_vertex", m_trackInSelectedVertex);
   BRANCH("track_ndf", m_trackNdf);
   BRANCH("track_nmvtx", m_trackNMvtx);
   BRANCH("track_nintt", m_trackNIntt);
@@ -116,9 +154,15 @@ int JetChargeTreeMaker::Init(PHCompositeNode*)
   BRANCH("jet_emcal_frac", m_jetEmcalFrac);
   BRANCH("jet_ihcal_frac", m_jetIhcalFrac);
   BRANCH("jet_ohcal_frac", m_jetOhcalFrac);
+  // Retain all-track quantities for backward-compatible comparisons.
   BRANCH("jet_charge", m_jetCharge);
   BRANCH("jet_charge_numerator", m_jetChargeNumerator);
   BRANCH("jet_n_matched_tracks", m_jetNMatchedTracks);
+  // Same jet axes and matching; vertex-only tracks contribute to this variant.
+  BRANCH("jet_charge_vertex", m_jetChargeVertex);
+  BRANCH("jet_charge_numerator_vertex", m_jetChargeNumeratorVertex);
+  BRANCH("jet_n_matched_tracks_vertex", m_jetNMatchedTracksVertex);
+  BRANCH("jet_charge_nominal", m_jetChargeNominal);
   BRANCH("jet_matched_track_pt_sum", m_jetMatchedTrackPtSum);
   BRANCH("jet_track_offset", m_jetTrackOffset);
   BRANCH("jet_track_index", m_jetTrackIndex);
@@ -140,11 +184,16 @@ void JetChargeTreeMaker::resetBranches()
   m_run = -1;
   m_event = -1;
   m_vertexZ = std::numeric_limits<float>::quiet_NaN();
+  m_mbdZ=m_selectedTrackVertexZ=m_deltaZ=m_jetVertexZ=std::numeric_limits<float>::quiet_NaN();
+  m_selectedVertexId=std::numeric_limits<unsigned int>::max();
+  m_selectedVertexNTracks=-1;
+  m_nSelectedVertexTracksPassingCuts=0;
+  m_nEligible=0; m_triggerBit=-1;
   m_nTracks = 0;
   m_nJets = 0;
 #define CLEAR(member) member.clear()
   CLEAR(m_trackId); CLEAR(m_trackCharge); CLEAR(m_trackCrossing);
-  CLEAR(m_trackVertexId); CLEAR(m_trackNdf);
+  CLEAR(m_trackVertexId); CLEAR(m_trackInSelectedVertex); CLEAR(m_trackNdf);
   CLEAR(m_trackNMvtx); CLEAR(m_trackNIntt); CLEAR(m_trackNTpc); CLEAR(m_trackNTpot);
   CLEAR(m_trackPx); CLEAR(m_trackPy); CLEAR(m_trackPz);
   CLEAR(m_trackPt); CLEAR(m_trackEta); CLEAR(m_trackPhi);
@@ -158,6 +207,8 @@ void JetChargeTreeMaker::resetBranches()
   CLEAR(m_jetEmcalFrac); CLEAR(m_jetIhcalFrac); CLEAR(m_jetOhcalFrac);
   CLEAR(m_jetCharge); CLEAR(m_jetChargeNumerator);
   CLEAR(m_jetNMatchedTracks); CLEAR(m_jetMatchedTrackPtSum);
+  CLEAR(m_jetChargeVertex); CLEAR(m_jetChargeNumeratorVertex);
+  CLEAR(m_jetNMatchedTracksVertex); CLEAR(m_jetChargeNominal);
   CLEAR(m_jetTrackOffset); CLEAR(m_jetTrackIndex); CLEAR(m_jetTrackDeltaR);
   CLEAR(m_jetComponentOffset); CLEAR(m_jetComponentSource); CLEAR(m_jetComponentId);
   CLEAR(m_jetComponentEnergy); CLEAR(m_jetComponentEta); CLEAR(m_jetComponentPhi);
@@ -168,9 +219,12 @@ void JetChargeTreeMaker::resetBranches()
 int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
 {
   resetBranches();
+  if (m_vertexSelection && !m_vertexSelection->passed())
+    return Fun4AllReturnCodes::ABORTEVENT;
   m_entryIndex = m_eventIndex++;
   m_treeJetChargeKappa = m_jetChargeKappa;
   m_treeTrackJetMatchR = m_trackJetMatchR;
+  m_treeRequireVertexMembership = m_requireVertexMembership ? 1 : 0;
   if (!std::isfinite(m_jetChargeKappa) || m_jetChargeKappa < 0.f ||
       !std::isfinite(m_trackJetMatchR) || m_trackJetMatchR <= 0.f)
   {
@@ -194,9 +248,101 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     m_event = header->get_EvtSequence();
   }
 
-  const auto* vertices = findNode::getClass<GlobalVertexMap>(topNode, "GlobalVertexMap");
-  if (vertices && !vertices->empty() && vertices->begin()->second)
-    m_vertexZ = vertices->begin()->second->get_z();
+  if (m_vertexSelection) {
+    m_mbdZ=m_vertexSelection->mbdZ();
+    m_selectedTrackVertexZ=m_vertexSelection->trackZ();
+    m_deltaZ=m_vertexSelection->deltaZ();
+    m_selectedVertexId=m_vertexSelection->vertexId();
+    m_nEligible=m_vertexSelection->eligibleTrackingVertices();
+    m_vertexZ=m_selectedTrackVertexZ;
+  } else {
+    const auto* vertices=findNode::getClass<GlobalVertexMap>(topNode,"GlobalVertexMap");
+    if (vertices && !vertices->empty() && vertices->begin()->second)
+      m_vertexZ=vertices->begin()->second->get_z();
+  }
+  if (m_triggerSelection) m_triggerBit=m_triggerSelection->triggerBit();
+
+  // Use the selected SvtxVertex track list, not track->get_vertex_id()
+  // (which GlobalVertexReco may have overwritten). This is QA only:
+  // no additional track cuts are applied here.
+  const auto* svtxVertices = findNode::getClass<SvtxVertexMap>(topNode, "SvtxVertexMap");
+  const auto* selectedVertex = (svtxVertices && m_vertexSelection)
+      ? svtxVertices->get(m_selectedVertexId) : nullptr;
+  const TrackVertexMembership membership(selectedVertex);
+  if (m_vertexSelection && !membership.available())
+  {
+    std::cerr << Name() << ": selected SvtxVertex " << m_selectedVertexId
+              << " not found in SvtxVertexMap\n";
+    return Fun4AllReturnCodes::ABORTRUN;
+  }
+  if (selectedVertex)
+    m_selectedVertexNTracks = static_cast<int>(selectedVertex->size_tracks());
+
+  // Diagnostic only: compare old seed-derived TPC counts with the counts
+  // stored in slim SvtxTrack_v5 objects. Do not modify any physics cuts.
+  // Limit this to the first five selected events in each job to bound log size.
+  // Disabled by default.
+  if (false && Verbosity() > 0 && m_entryIndex < 5)
+  {
+    std::size_t nPresent = 0;
+    std::size_t nV5 = 0;
+    std::size_t nTpcSeedPresent = 0;
+    std::size_t nPtPass = 0;
+    std::size_t nQualityPass = 0;
+    std::size_t nCrossingPass = 0;
+    std::size_t nSeedTpcPass = 0;
+    std::size_t nV5StoredTpcPass = 0;
+    std::size_t printed = 0;
+
+    for (const auto& [key, track] : *tracks)
+    {
+      if (!track) continue;
+      ++nPresent;
+
+      const auto* slim = dynamic_cast<const SvtxTrack_v5*>(track);
+      if (slim) ++nV5;
+      if (track->get_tpc_seed()) ++nTpcSeedPresent;
+      const int ntpcFromSeeds = countSeedClusters(track).tpc;
+      const int ntpcStored = slim ? getClusterCounts(track).tpc : -1;
+
+      if (printed < 5)
+      {
+        std::cout << Name() << " track diagnostic: event=" << m_event
+                  << " track=" << key
+                  << " class=" << (slim ? "SvtxTrack_v5" : typeid(*track).name())
+                  << " pt=" << track->get_pt()
+                  << " quality=" << track->get_quality()
+                  << " crossing=" << track->get_crossing()
+                  << " tpc_seed_present=" << (track->get_tpc_seed() != nullptr)
+                  << " silicon_seed_present=" << (track->get_silicon_seed() != nullptr)
+                  << " ntpc_from_seeds=" << ntpcFromSeeds
+                  << " ntpc_from_v5=" << ntpcStored << '\n';
+        ++printed;
+      }
+
+      if (!std::isfinite(track->get_pt()) || track->get_pt() < m_trackPtMin) continue;
+      ++nPtPass;
+      if (!std::isfinite(track->get_quality()) || track->get_quality() > m_trackQualityMax) continue;
+      ++nQualityPass;
+      if (m_requireCrossingZero && track->get_crossing() != 0) continue;
+      ++nCrossingPass;
+      if (ntpcFromSeeds >= m_minTpcClusters) ++nSeedTpcPass;
+      if (slim && ntpcStored >= m_minTpcClusters) ++nV5StoredTpcPass;
+    }
+
+    std::cout << Name() << " track diagnostic cutflow: run/event="
+              << m_run << '/' << m_event
+              << " map_size=" << tracks->size()
+              << " nonnull=" << nPresent
+              << " v5=" << nV5
+              << " with_tpc_seed=" << nTpcSeedPresent
+              << " pt=" << nPtPass
+              << " quality=" << nQualityPass
+              << " crossing=" << nCrossingPass
+              << " seed_ntpc_ge_" << m_minTpcClusters << '=' << nSeedTpcPass
+              << " v5_stored_ntpc_ge_" << m_minTpcClusters << '=' << nV5StoredTpcPass
+              << '\n';
+  }
 
   for (const auto& [key, track] : *tracks)
   {
@@ -206,19 +352,22 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
         track->get_quality() > m_trackQualityMax ||
         (m_requireCrossingZero && track->get_crossing() != 0)) continue;
 
-    const auto keys = clusterKeys(track);
-    const int ntpc = countDetector(keys, TrkrDefs::tpcId);
-    if (ntpc < m_minTpcClusters) continue;
+    const auto counts = getClusterCounts(track);
+    if (counts.tpc < m_minTpcClusters) continue;
 
     m_trackId.push_back(key);
     m_trackCharge.push_back(track->get_charge());
     m_trackCrossing.push_back(track->get_crossing());
     m_trackVertexId.push_back(track->get_vertex_id());
+    const int inSelectedVertex = membership.available()
+        ? static_cast<int>(membership.contains(key)) : -1;
+    m_trackInSelectedVertex.push_back(inSelectedVertex);
+    if (inSelectedVertex == 1) ++m_nSelectedVertexTracksPassingCuts;
     m_trackNdf.push_back(static_cast<int>(track->get_ndf()));
-    m_trackNMvtx.push_back(countDetector(keys, TrkrDefs::mvtxId));
-    m_trackNIntt.push_back(countDetector(keys, TrkrDefs::inttId));
-    m_trackNTpc.push_back(ntpc);
-    m_trackNTpot.push_back(countDetector(keys, TrkrDefs::micromegasId));
+    m_trackNMvtx.push_back(counts.mvtx);
+    m_trackNIntt.push_back(counts.intt);
+    m_trackNTpc.push_back(counts.tpc);
+    m_trackNTpot.push_back(counts.tpot);
     m_trackPx.push_back(track->get_px());
     m_trackPy.push_back(track->get_py());
     m_trackPz.push_back(track->get_pz());
@@ -280,6 +429,7 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
         ? static_cast<double>(m_vertexZ) : 0.0;
   }
 
+  m_jetVertexZ=static_cast<float>(jetVertexZ);
   m_jetComponentOffset.push_back(0);
   for (auto* jet : *jets)
   {
@@ -416,29 +566,57 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     matchedDeltaR[bestJet].push_back(static_cast<float>(bestDeltaR));
   }
 
-  // Flatten jet-to-track associations and calculate jet charge after all
-  // assignments are finalized. jet_track_offset has n_jets+1 entries.
+  // Both charges reuse the exclusive nearest-axis matching above; the legacy
+  // jet-to-track arrays remain unchanged. Missing vertex information is
+  // represented as NaN, not as a physical zero-charge jet.
+  const bool hasSelectedVertex = membership.available();
+  const float nan = std::numeric_limits<float>::quiet_NaN();
   m_jetTrackOffset.push_back(0);
   for (std::size_t j = 0; j < nJets; ++j)
   {
     double numerator = 0.;
+    double vertexNumerator = 0.;
     double ptSum = 0.;
+    int nVertexMatched = 0;
     for (std::size_t k = 0; k < matchedIndices[j].size(); ++k)
     {
       const unsigned int i = matchedIndices[j][k];
       m_jetTrackIndex.push_back(i);
       m_jetTrackDeltaR.push_back(matchedDeltaR[j][k]);
-      numerator += m_trackCharge[i] * std::pow(m_trackPt[i], m_jetChargeKappa);
+      // Compute once, then include it in the vertex-only numerator only
+      // when this accepted track belongs to the selected SvtxVertex.
+      const double contribution =
+          m_trackCharge[i] * std::pow(m_trackPt[i], m_jetChargeKappa);
+      numerator += contribution;
       ptSum += m_trackPt[i];
+      if (hasSelectedVertex && m_trackInSelectedVertex[i] == 1)
+      {
+        vertexNumerator += contribution;
+        ++nVertexMatched;
+      }
     }
     m_jetTrackOffset.push_back(static_cast<unsigned int>(m_jetTrackIndex.size()));
     m_jetNMatchedTracks.push_back(static_cast<int>(matchedIndices[j].size()));
     m_jetMatchedTrackPtSum.push_back(static_cast<float>(ptSum));
     m_jetChargeNumerator.push_back(static_cast<float>(numerator));
     const double jetPt = m_jetPt[j];
-    m_jetCharge.push_back(jetPt > 0.
-        ? static_cast<float>(numerator / std::pow(jetPt, m_jetChargeKappa))
-        : std::numeric_limits<float>::quiet_NaN());
+    const double denominator = (std::isfinite(jetPt) && jetPt > 0.)
+        ? std::pow(jetPt, m_jetChargeKappa) : 0.;
+    const float allCharge = denominator > 0.
+        ? static_cast<float>(numerator / denominator) : nan;
+    const float vertexCharge = (hasSelectedVertex && denominator > 0.)
+        ? static_cast<float>(vertexNumerator / denominator) : nan;
+    m_jetCharge.push_back(allCharge);
+    m_jetChargeVertex.push_back(vertexCharge);
+
+    // Valid vertex + no matched members => Q_vertex=0; no vertex => NaN.
+    m_jetChargeNumeratorVertex.push_back(
+        hasSelectedVertex ? static_cast<float>(vertexNumerator) : nan);
+    m_jetNMatchedTracksVertex.push_back(hasSelectedVertex ? nVertexMatched : -1);
+
+    // Only the nominal alias follows the configurable membership switch.
+    m_jetChargeNominal.push_back(
+        m_requireVertexMembership ? vertexCharge : allCharge);
   }
 
   m_nTracks = static_cast<int>(m_trackId.size());

@@ -29,6 +29,8 @@
 
 #include <phool/recoConsts.h>
 
+#include <globalvertex/GlobalVertex.h>
+#include <globalvertex/GlobalVertexReco.h>
 #include <trackreco/PHActsTrackProjection.h>
 
 #include <jetbase/FastJetAlgo.h>
@@ -45,6 +47,10 @@
 
 #include <track_to_calo/TrackToCalo.h>
 #include <track_to_calo/JetChargeTreeMaker.h>
+#include <track_to_calo/TriggerSelection.h>
+#include <track_to_calo/VertexSelection.h>
+#include <calotrigger/TriggerRunInfoReco.h>
+#include <mbd/MbdReco.h>
 #include <trackbase_historic/SvtxTrack.h>
 
 #include <stdio.h>
@@ -107,6 +113,8 @@ R__LOAD_LIBRARY(libcdbobjects.so)
 R__LOAD_LIBRARY(libtrack_to_calo.so)
 R__LOAD_LIBRARY(libjetbase.so)
 R__LOAD_LIBRARY(libjetbackground.so)
+R__LOAD_LIBRARY(libcalotrigger.so)
+R__LOAD_LIBRARY(libmbd.so)
 
 bool IsListFile = false;
 bool IsDstFile = false;
@@ -173,16 +181,28 @@ std::string GetRunInfo(const std::string &filename)
     return "";
 }
 
-void Fun4All_TrackCaloMatch(const int nEvents = 100,
-                const std::string inputDST = "DST_TRKR_SEED_run3pp_ana538_2025p011_v001-00079516-00000.root",
+void Fun4All_TrackCaloMatch(const int nEvents = -1,
+                const std::string inputDST = "DST_TRKR_TRACKS_run3pp_ana581_2026p005_v001-00079528-00000.root",
                 const std::string outDir = "./",
                 const int nSkip = 0,
                 const bool convertSeeds = false,
                 const bool writeJetChargeTree = true,
                 const std::string jetMode = "unsubtracted", // "unsubtracted" or "sub1"
                 const bool enableTrackToCalo = false,
-                const double minTowerPt = 0.0)
+                const double minTowerPt = 0.0,
+                const bool enableEventSelection = true,
+                const std::string triggerName = "Jet 10 GeV + MBD NS >= 1",
+                const bool requireVertexMembership = true)
 {
+    // Nominal vertex charge requires a valid event-selected tracking vertex.
+    if (writeJetChargeTree && requireVertexMembership && !enableEventSelection)
+    {
+        std::cerr << "Vertex-associated nominal jet charge requires "
+                  << "enableEventSelection=true. Pass requireVertexMembership=false "
+                  << "for a non-selected legacy run." << std::endl;
+        gSystem->Exit(1);
+        return;
+    }
     if (writeJetChargeTree && jetMode != "unsubtracted" && jetMode != "sub1")
     {
         std::cerr << "Invalid jetMode: " << jetMode << std::endl;
@@ -269,6 +289,15 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
     rc->set_StringFlag("CDB_GLOBALTAG", "newcdbtag");
     rc->set_uint64Flag("TIMESTAMP", runnumber);
 
+    TriggerSelection* triggerSelection = nullptr;
+    if (enableEventSelection)
+    {
+        se->registerSubsystem(new TriggerRunInfoReco());
+        triggerSelection = new TriggerSelection();
+        triggerSelection->setTriggerName(triggerName);
+        se->registerSubsystem(triggerSelection);
+    }
+
     std::stringstream nice_runnumber;
     nice_runnumber << std::setw(8) << std::setfill('0') << to_string(runnumber);
 
@@ -286,9 +315,9 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
     std::stringstream nice_skip;
     nice_skip << std::setw(5) << std::setfill('0') << to_string(nSkip);
 
-    if (!DoSeeding && (get_dEdx_info || get_detector_info))
+    if (DoFitting && !DoSeeding && (get_dEdx_info || get_detector_info))
     {
-        std::string clus_anacdbver = "ana538_2025p011_v001";
+        std::string clus_anacdbver = "ana538_2025p011_v001"; //XXX
         std::string clus_file = "";
         if (runspecies == "run3pp" || runspecies == "run3auau")
         {
@@ -471,13 +500,38 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
         Tracking_Reco_Vertex_run2pp();
     }
 
+    VertexSelection* vertexSelection = nullptr;
     if (get_calo_info)
     {
         std::cout << "Begin my calo reco" << std::endl;
 
-        Process_Calo_Calib();
+        if (enableEventSelection || writeJetChargeTree)
+        {
+            // Official MbdReco reuses the MBD raw container from CALOFITTING.
+            se->registerSubsystem(new MbdReco());
+        }
 
-        Global_Reco();
+        if (writeJetChargeTree)
+        {
+            // GlobalVertexv4::get_z() prioritizes SVTX in combined SVTX+MBD
+            // vertices. Use MBD-only global vertices for tower-jet geometry;
+            // the original SvtxVertexMap is preserved for track membership.
+            auto* globalVertex = new GlobalVertexReco("GlobalVertexReco");
+            globalVertex->setVertexType(GlobalVertex::MBD);
+            se->registerSubsystem(globalVertex);
+        }
+        else
+        {
+            Global_Reco();  // preserve the existing non-jet-charge workflow
+        }
+
+        if (enableEventSelection)
+        {
+            vertexSelection = new VertexSelection();
+            se->registerSubsystem(vertexSelection);
+        }
+
+        Process_Calo_Calib();
 
         bool doEMcalRadiusCorr = true;
         auto projection = new PHActsTrackProjection("CaloProjection");
@@ -547,9 +601,14 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
             se->registerSubsystem(retower);
 
             auto *jetReco = new JetReco("JetReco_JetCharge");
-            jetReco->add_input(new PtCutTowerJetInput(Jet::CEMC_TOWERINFO_RETOWER, minTowerPt));
-            jetReco->add_input(new PtCutTowerJetInput(Jet::HCALIN_TOWERINFO, minTowerPt));
-            jetReco->add_input(new PtCutTowerJetInput(Jet::HCALOUT_TOWERINFO, minTowerPt));
+            auto *cemcInput = new PtCutTowerJetInput(Jet::CEMC_TOWERINFO_RETOWER, minTowerPt);
+            auto *ihcalInput = new PtCutTowerJetInput(Jet::HCALIN_TOWERINFO, minTowerPt);
+            auto *ohcalInput = new PtCutTowerJetInput(Jet::HCALOUT_TOWERINFO, minTowerPt);
+            for (auto *input : {cemcInput, ihcalInput, ohcalInput})
+                input->set_GlobalVertexType(GlobalVertex::MBD);
+            jetReco->add_input(cemcInput);
+            jetReco->add_input(ihcalInput);
+            jetReco->add_input(ohcalInput);
             jetReco->add_algo(new FastJetAlgo(Jet::ANTIKT, 0.4),
                               "AntiKt_unsubtracted_r04");
             jetReco->set_algo_node("ANTIKT");
@@ -562,6 +621,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
             // retower -> raw R=0.2 seeds -> background -> subtracted seeds
             // -> refined background -> subtracted towers -> anti-kT jets.
             HIJETS::tower_prefix = "TOWERINFO_CALIB";
+            HIJETS::do_vertex_type = true;
+            HIJETS::vertex_type = GlobalVertex::MBD;
             HIJETS::do_flow = 0;
             HIJETS::do_CS = false;
             HIJETS::is_pp = true;
@@ -621,6 +682,13 @@ void Fun4All_TrackCaloMatch(const int nEvents = 100,
 
         auto *jetTree = new JetChargeTreeMaker("JetChargeTreeMaker");
         jetTree->setOutputFile(jetTreePath);
+        jetTree->setTriggerSelection(triggerSelection);
+        jetTree->setVertexSelection(vertexSelection);
+        // Both charge variants are saved; this controls only the nominal alias.
+        jetTree->setRequireVertexMembership(requireVertexMembership);
+        std::cout << "Nominal jet charge: "
+                  << (requireVertexMembership ? "selected-vertex tracks" : "all accepted tracks")
+                  << std::endl;
         const std::string jetNode = (jetMode == "unsubtracted")
             ? "AntiKt_unsubtracted_r04"
             : (minTowerPt > 0.0 ? "AntiKt_Tower_r04_Sub1_PtCut"

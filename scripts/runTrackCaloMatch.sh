@@ -47,6 +47,14 @@ writeJetChargeTree=${5:-true}
 jetMode=${6:-unsubtracted}
 enableTrackToCalo=${7:-true}
 minTowerPt=${8:-0.0}
+enableEventSelection=${9:-true}
+triggerName=${10:-Jet 10 GeV + MBD NS >= 1}
+# Optional argument 11 overrides the HTCondor environment configuration.
+requireVertexMembership=${11:-${TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP:-true}}
+if [[ "$requireVertexMembership" != true && "$requireVertexMembership" != false ]]; then
+  echo 'ERROR: vertex membership must be true or false (argument 11)' >&2
+  exit 1
+fi
 if [[ "$writeJetChargeTree" != true && "$writeJetChargeTree" != false ]]; then
   echo 'ERROR: fifth argument must be true or false' >&2
   exit 1
@@ -57,6 +65,11 @@ if [[ "$jetMode" != unsubtracted && "$jetMode" != sub1 ]]; then
 fi
 if [[ "$enableTrackToCalo" != true && "$enableTrackToCalo" != false ]]; then
   echo 'ERROR: seventh argument enableTrackToCalo must be true or false' >&2
+  exit 1
+fi
+
+if [[ "$enableEventSelection" != true && "$enableEventSelection" != false ]]; then
+  echo "ERROR: ninth argument enableEventSelection must be true or false" >&2
   exit 1
 fi
 
@@ -99,7 +112,7 @@ fi
 #printenv
 
 echo running: runTrackCaloMatch.sh $*
-root.exe -q -b Fun4All_TrackCaloMatch.C\(${nEvents},\"${inDst}\",\"${outDir}\",${nSkip},false,${writeJetChargeTree},\"${jetMode}\",${enableTrackToCalo},${minTowerPt}\)
+root.exe -q -b "Fun4All_TrackCaloMatch.C(${nEvents},\"${inDst}\",\"${outDir}\",${nSkip},false,${writeJetChargeTree},\"${jetMode}\",${enableTrackToCalo},${minTowerPt},${enableEventSelection},\"${triggerName}\",${requireVertexMembership})"
 status=$?
 
 echo "ROOT exit status: $status"

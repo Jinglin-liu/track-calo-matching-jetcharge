@@ -371,3 +371,95 @@ loose diagnostic selections.
 This is a teaching repository rather than a centrally maintained production
 package.  Validate the examples against the current sPHENIX release and data
 production before using them in a physics result.
+
+
+## Run25 pp GL1 + MBD/tracking vertex event selection
+
+Enabled by default in `Fun4All_TrackCaloMatch.C` and its wrapper. The optional
+ninth wrapper argument toggles `enableEventSelection` (true/false); the tenth
+is the exact run-dependent combined GL1 name. Default name is a **candidate**:
+`Jet 10 GeV + MBD NS >= 1`. Verify Run 79516's actual name and bit from the
+run trigger table before production; unknown names abort the run (no bit-0
+fallback). Events must pass the **scaled** combined Jet10 + MBD trigger.
+
+The official `MbdReco` is registered once, before `Global_Reco()`; its
+`createNodes()` detects the existing fitted `MbdRawContainer` from
+`DST_CALOFITTING` and automatically enables raw-DST processing. We do not
+use `DoOnlyFits()`, `SetCalPass(3)`, or a custom MBD reconstruction.
+`VertexSelection` reads `MbdVertexMap` and `SvtxVertexMap` directly,
+requiring finite MBD |z|<10 cm, crossing-0 tracking |z|<10 cm, and selecting
+the eligible tracking vertex closest to MBD with |delta z|<6 cm. All cuts
+are strict. Multiple finite distinct MBD vertices are treated as ambiguous
+and rejected. The `GlobalVertexReco` 3-sigma match is not used as the
+collaborator's 6-cm cut. Trigger rejection runs before track fitting; vertex
+rejection runs before tower calibration and jet reconstruction.
+
+The JetChargeTree now stores `mbd_vertex_z`, `track_vertex_z`,
+`vertex_delta_z`, `selected_vertex_id`, `n_eligible_track_vertices`,
+`trigger_bit`, and `jet_vertex_z`. With selection on, the legacy
+`vertex_z` records selected tracking z; `jet_vertex_z` preserves the
+actual jet reconstruction geometry vertex. Track and jet cuts are unchanged.
+
+For jet-charge jobs, `GlobalVertexReco` is configured MBD-only because
+`GlobalVertexv4::get_z()` favors SVTX in a combined global vertex. All
+unsubtracted tower inputs and the HIJetReco Sub1 inputs explicitly request
+`GlobalVertex::MBD`. With event selection enabled, `jet_vertex_z` should
+match `mbd_vertex_z`; the matched jets may change compared with earlier
+outputs because their reconstructed tower directions have changed.
+
+The jet-charge tree additionally records diagnostic track membership via
+`track_in_selected_vertex` (1 = in the selected `SvtxVertex` track list,
+0 = not in it, -1 = no selected vertex), `selected_vertex_ntracks` (raw
+vertex track-list size; -1 when unavailable), and
+`n_selected_vertex_tracks_passing_cuts` (accepted tracks in that list).
+These are QA fields only: tracks outside the selected vertex are **not**
+removed from jet charge yet. Membership uses the track map key rather than
+`SvtxTrack::get_vertex_id()`, which may be reassigned by global vertex
+reconstruction. The existing `track_vertex_id` branch remains unchanged.
+
+### Configurable vertex-associated jet charge
+
+Both definitions share the same calorimeter jets, the same DeltaR < 0.4
+nearest-axis assignments, and the same original accepted-track selection:
+
+- `jet_charge`, `jet_charge_numerator`, and `jet_n_matched_tracks`
+  **always** include every accepted geometrically matched track, preserving
+  their previous meaning.
+- `jet_charge_vertex`, `jet_charge_numerator_vertex`, and
+  `jet_n_matched_tracks_vertex` use only matched tracks with
+  `track_in_selected_vertex == 1`. If the selected vertex exists but has
+  no matched tracks, its jet charge is zero. Without a selected vertex,
+  charge and numerator are NaN and matched multiplicity is -1.
+- `jet_charge_nominal` selects one of these results according to the
+  event-level `require_vertex_membership_nominal` branch (0 = all tracks,
+  1 = selected-vertex members). Neither flag setting changes `jet_charge`.
+
+In the Run25 macro and wrapper, the default nominal definition is now
+**selected-vertex associated** when event selection is on. Both charges are
+written regardless of this choice. The optional 11th argument to
+`Fun4All_TrackCaloMatch.C` and `runTrackCaloMatch.sh` is the boolean
+`requireVertexMembership`, e.g.:
+
+```bash
+./scripts/runTrackCaloMatch.sh 100 DST_TRKR_TRACKS_run3pp_ana581_2026p005_v001-00079528-39555.root root/vertexcharge_test 0 true unsubtracted false 0.0 true "Jet 10 GeV + MBD NS >= 1" true
+```
+
+Set the final argument to `false` for an all-track nominal charge.
+For Condor, change `VertexMembershipNominal = true` to `false` in
+`scripts/myCondor_TrackCaloMatch.job`; its explicit environment setting
+`TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP` works with `getenv=False`.
+Without event selection, choose `false` explicitly because there is
+no selected tracking vertex. Use a **new output directory** when testing
+this revision to avoid overwriting previous group-00 results.
+
+Test on SDCC:
+
+```bash
+./scripts/runTrackCaloMatch.sh 100 fileLists/file_run79516_00_test.list root 0 true unsubtracted false 0.0 true
+```
+
+**Not yet validated on Run 79516:** verify GL1 name/bit, reconstructed
+MbdVertexMap quality, cutflow agreement, and cross-stream event synchronization.
+The analysis rejects events with missing/invalid vertices; no zero-z fallback
+or guessed trigger bit is allowed. For a legacy comparison, use ninth argument
+`false`.

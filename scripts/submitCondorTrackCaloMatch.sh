@@ -15,7 +15,6 @@ script_path=$(readlink -f "${BASH_SOURCE[0]}")
 script_dir=$(dirname "$script_path")
 repo_dir=$(dirname "$script_dir")
 submit_file="$script_dir/myCondor_TrackCaloMatch.job"
-list_dir="$repo_dir/fileLists/run${run}"
 
 submit=false
 runs=()
@@ -74,7 +73,6 @@ if (("${#runs[@]}" == 0)); then
 fi
 
 [[ -f "$submit_file" ]] || { echo "Submit template missing: $submit_file" >&2; exit 1; }
-[[ -d "$list_dir" ]] || { echo "Input directory missing: $list_dir" >&2; exit 1; }
 # We submit from the repository root, matching the established workflow.
 cd "$repo_dir"
 
@@ -85,6 +83,8 @@ counts=()
 total_jobs=0
 
 for run in "${runs[@]}"; do
+  list_dir="$repo_dir/fileLists/run${run}"
+  [[ -d "$list_dir" ]] || { echo "Input directory missing: $list_dir" >&2; exit 1; }
   # The bracket expression restricts matches to exactly two digits; *_test
   # and *_100Test cannot match even if they exist in the same directory.
   candidates=("$list_dir"/file_run"${run}"_[0-9][0-9].list)

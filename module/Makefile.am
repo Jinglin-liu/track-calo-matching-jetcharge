@@ -21,6 +21,8 @@ libtrack_to_calo_la_LIBADD = \
   -lcalo_io \
   -ljetbase \
   -lglobalvertex_io \
+  -lcalotrigger \
+  -lcalotrigger_io \
   -lffaobjects \
   -lphool \
   -lPhysics \
@@ -36,11 +38,16 @@ AM_CPPFLAGS = \
 
 pkginclude_HEADERS = \
   JetChargeTreeMaker.h \
-  TrackToCalo.h
+  TrackToCalo.h \
+  TrackVertexMembership.h \
+  TriggerSelection.h \
+  VertexSelection.h
 
 libtrack_to_calo_la_SOURCES = \
   JetChargeTreeMaker.cc \
-  TrackToCalo.cc
+  TrackToCalo.cc \
+  TriggerSelection.cc \
+  VertexSelection.cc
 
 ################################################
 # linking tests
