@@ -8,7 +8,7 @@ The default test enables `JetChargeTreeMaker` and disables
 ## Requirements
 
 - Submit from an sPHENIX node with HTCondor and shared project paths.
-- The wrapper sources `/sphenix/u/$USER/setup.sh`; it must set up
+- The wrapper sources `/sphenix/u/$USER/setup_ana585.sh`; it must set up
   sPHENIX and your local `MYINSTALL`.
 - `$MYINSTALL/lib/libtrack_to_calo.so` must contain the installed
   `JetChargeTreeMaker`; rebuilding is needed **only** if module C++ code
@@ -66,7 +66,7 @@ git pull --ff-only
 mkdir -p log root/trackcalomatch_5GeV_0.5tower_unsub_00000CaloJet /tmp/jlnliu
 test -f fileLists/file_run79516_00_100Test.list
 wc -l fileLists/file_run79516_00_100Test.list
-test -f "/sphenix/u/$(id -un)/setup.sh"
+test -f "/sphenix/u/$(id -un)/setup_ana585.sh"
 test -f "/sphenix/u/$(id -un)/install/lib/libtrack_to_calo.so"
 bash -n scripts/runTrackCaloMatch.sh
 condor_submit -dry-run /tmp/trackcalomatch_submit.ad scripts/myCondor_TrackCaloMatch_test.job

@@ -94,9 +94,11 @@ The TTree's `run/event` fields alone do not prove cross-stream alignment.
 
 ## Build and run
 
-If `JetChargeTreeMaker.cc` or `.h` changed, rebuild the local module:
+If compiled module source or installed headers changed, rebuild in the same
+pinned environment used by the wrapper:
 
 ```bash
+source "$HOME/setup_ana585.sh"
 cd module
 bash autogen.sh --prefix="$MYINSTALL"
 make -j8 install
@@ -110,7 +112,7 @@ as the installed library already includes the tested `JetChargeTreeMaker`.
 From the repository root, the wrapper signature is:
 
 ```text
-scripts/runTrackCaloMatch.sh NEVENTS INPUT_ROOT_OR_LIST OUTDIR NSKIP WRITE_JET_TREE JET_MODE ENABLE_TRACK_TO_CALO MIN_TOWER_PT
+scripts/runTrackCaloMatch.sh NEVENTS INPUT_ROOT_OR_LIST OUTDIR NSKIP WRITE_JET_TREE JET_MODE ENABLE_TRACK_TO_CALO MIN_TOWER_PT [ENABLE_EVENT_SELECTION] [TRIGGER_NAME] [REQUIRE_VERTEX_MEMBERSHIP] [CDB_TAG] [ENABLE_VERTEX_SELECTION_QA]
 ```
 
 Example (10 events, unsubtracted jets, tower pT >= 0.5 GeV/c,
@@ -125,7 +127,7 @@ TrackToCalo disabled):
 
 The wrapper changes into `macro/` for interactive execution or Condor scratch
 for batch execution, so specify an **absolute output directory** if calling
-it directly from the repository root. It uses `$HOME/setup.sh`, supports
+it directly from the repository root. It uses `$HOME/setup_ana585.sh`, supports
 both execution modes, and resolves DST basenames with `getinputfiles.pl`.
 Use `scripts/myCondor_TrackCaloMatch_test.job` for the current test.
 The corresponding queue file is `fileLists/file_run79516_00_100Test.list`,

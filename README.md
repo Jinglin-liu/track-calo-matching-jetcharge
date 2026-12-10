@@ -11,6 +11,8 @@ For the active Run25 jet-charge workflow, see
 and [scripts/CONDOR_TRACKCALO_TEST.md](scripts/CONDOR_TRACKCALO_TEST.md).
 For ana585 migration, production-specific lists, CDB selection and validation,
 see [scripts/RUN25_PRODUCTION_VALIDATION.md](scripts/RUN25_PRODUCTION_VALIDATION.md).
+For the optional pre-selection vertex-choice study, see
+[studies/vertex_selection/README.md](studies/vertex_selection/README.md).
 The TrackToCalo-only examples below document the older teaching workflow;
 the current jet-charge Condor examples disable TrackToCalo.
 
@@ -31,6 +33,10 @@ remains close to the analysis setup from which it was prepared.
 track-calo-matching-tutorial/
 ├── module/                       # user-written TrackToCalo package
 │   ├── TrackToCalo.h/.cc
+│   ├── JetChargeTreeMaker.h/.cc
+│   ├── VertexSelection.h/.cc
+│   ├── VertexSelectionQA.h/.cc
+│   ├── VertexSelectionQACandidates.h
 │   └── autogen.sh                # configure the module build
 ├── macro/                        # ROOT/Fun4All macros
 │   ├── Fun4All_TrackCaloMatch.C  # direct matching example
@@ -42,6 +48,10 @@ track-calo-matching-tutorial/
 │   ├── plot_conversion.C         # KFParticle conversion diagnostics
 │   ├── skimer_eop.C              # compact charge-ordered E/p tree
 │   └── plot_eop.C                # E/p comparisons and eta-phi maps
+├── studies/vertex_selection/     # pre-selection QA, plotting and tests
+│   ├── README.md
+│   ├── plotVertexSelectionQA.C
+│   └── validateVertexSelectionQA.C
 └── scripts/                      # run, input-list, merge, and Condor scripts
     ├── runTrackCaloMatch.sh
     ├── runConvReco.sh
@@ -89,13 +99,13 @@ physics analysis can subsequently define a best-match rule if needed.
 
 ### Build the module
 
-Use the conventional local-install workflow:
+Use the same pinned environment as the interactive/Condor wrapper. The
+user-maintained setup file should initialize the compatible sPHENIX build and
+local `MYINSTALL`; it is not stored in this repository.
 
 ```bash
-source /opt/sphenix/core/bin/sphenix_setup.sh -n new
-
-export MYINSTALL=/path/to/your/install
-source /opt/sphenix/core/bin/setup_local.sh "$MYINSTALL"
+source "$HOME/setup_ana585.sh"
+test -n "$MYINSTALL" && test -n "$OFFLINE_MAIN"
 
 cd module
 ./autogen.sh --prefix="$MYINSTALL"
@@ -104,9 +114,10 @@ make install
 cd ..
 ```
 
-The current local library builds both `TrackToCalo.cc` and
-`JetChargeTreeMaker.cc`. Macro and plotting-only edits do not require a library
-rebuild if the installed module library is already current.
+The local library builds `TrackToCalo`, `JetChargeTreeMaker`,
+`TriggerSelection`, `VertexSelection`, and `VertexSelectionQA`. Rebuild and
+install after adding or changing a compiled module or installed header.
+Macro and plotting-only edits do not require rebuilding a current library.
 
 ### Configure the matching
 
@@ -414,8 +425,9 @@ The jet-charge tree additionally records diagnostic track membership via
 0 = not in it, -1 = no selected vertex), `selected_vertex_ntracks` (raw
 vertex track-list size; -1 when unavailable), and
 `n_selected_vertex_tracks_passing_cuts` (accepted tracks in that list).
-These are QA fields only: tracks outside the selected vertex are **not**
-removed from jet charge yet. Membership uses the track map key rather than
+These membership fields do not remove tracks from the saved track arrays
+or legacy `jet_charge`. The separate vertex-associated charge below uses
+only tracks flagged as members. Membership uses the track map key rather than
 `SvtxTrack::get_vertex_id()`, which may be reassigned by global vertex
 reconstruction. The existing `track_vertex_id` branch remains unchanged.
 
@@ -438,15 +450,15 @@ nearest-axis assignments, and the same original accepted-track selection:
 
 In the Run25 macro and wrapper, the default nominal definition is now
 **selected-vertex associated** when event selection is on. Both charges are
-written regardless of this choice. The optional 11th argument to
-`Fun4All_TrackCaloMatch.C` and `runTrackCaloMatch.sh` is the boolean
-`requireVertexMembership`, e.g.:
+written regardless of this choice. The optional `requireVertexMembership`
+argument is position 11 in `runTrackCaloMatch.sh` and position 12 in the
+ROOT macro (which also takes `convertSeeds`), e.g.:
 
 ```bash
-./scripts/runTrackCaloMatch.sh 100 DST_TRKR_TRACKS_run3pp_ana581_2026p005_v001-00079528-39555.root root/vertexcharge_test 0 true unsubtracted false 0.0 true "Jet 10 GeV + MBD NS >= 1" true
+./scripts/runTrackCaloMatch.sh 100 /sphenix/lustre01/sphnxpro/production/run3pp/physics/ana585_2026p006_v001/DST_TRKR_TRACKS/79528/DST_TRKR_TRACKS_run3pp_ana585_2026p006_v001-00079528-39555.root "$PWD/root/vertexcharge_test" 0 true unsubtracted false 0.0 true "Jet 10 GeV + MBD NS >= 1" true calo003
 ```
 
-Set the final argument to `false` for an all-track nominal charge.
+Set wrapper argument 11 to `false` for an all-track nominal charge.
 For Condor, change `VertexMembershipNominal = true` to `false` in
 `scripts/myCondor_TrackCaloMatch.job`; its explicit environment setting
 `TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP` works with `getenv=False`.
@@ -463,5 +475,18 @@ Test on SDCC:
 **Not yet validated on Run 79516:** verify GL1 name/bit, reconstructed
 MbdVertexMap quality, cutflow agreement, and cross-stream event synchronization.
 The analysis rejects events with missing/invalid vertices; no zero-z fallback
-or guessed trigger bit is allowed. For a legacy comparison, use ninth argument
-`false`.
+or guessed trigger bit is allowed. For a selection-disabled comparison,
+set both wrapper arguments 9 and 11 to `false`.
+
+### Optional vertex-selection-method study
+
+`VertexSelectionQA` writes a separate `VertexSelectionQATree` immediately
+after `MbdReco` and before `GlobalVertexReco` or `VertexSelection`. It
+compares the busiest and MBD-closest candidates **before** the 6 cm cut,
+including the zero-candidate population. The QA does not change nominal
+selection or jet charge. Enable it with wrapper argument 13 (after `cdbTag`),
+macro argument 14, or `VertexSelectionQA = true` in the Condor template.
+Setting `WriteJetChargeTree = false` in that template gives a dedicated
+vertex-only job. Defaults preserve existing production behavior.
+See [the study guide](studies/vertex_selection/README.md) for branches,
+production commands, validation, and interpretation.

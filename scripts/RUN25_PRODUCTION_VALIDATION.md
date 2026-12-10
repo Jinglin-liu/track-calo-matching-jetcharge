@@ -1,7 +1,7 @@
 # Run25 production migration and validation
 
 ## Fixed environment (SDCC)
-Use a fixed available sPHENIX ANA build, not `-n new`. `ana.585` is a candidate, not a requirement of the ana585 DST. Confirm the installed build and ABI compatibility. The wrapper sources `/sphenix/u/$USER/setup.sh` on both interactive and worker nodes; pin it and use a dedicated MYINSTALL, then build the module from a clean build directory. Do not modify the source, setup, macro or installed libraries while jobs are queued/running (shared filesystem). Record `git rev-parse HEAD`, `echo "$OFFLINE_MAIN"`, `echo "$MYINSTALL"` and the library checksum. No personal setup file is changed by this branch.
+Use a fixed available sPHENIX ANA build, not `-n new`. `ana.585` is a candidate, not a requirement of the ana585 DST. Confirm the installed build and ABI compatibility. The wrapper sources `/sphenix/u/$USER/setup_ana585.sh` on both interactive and worker nodes; pin it and use a dedicated MYINSTALL, then build the module from a clean build directory. Do not modify the source, setup, macro or installed libraries while jobs are queued/running (shared filesystem). Record `git rev-parse HEAD`, `echo "$OFFLINE_MAIN"`, `echo "$MYINSTALL"` and the library checksum. No personal setup file is changed by this branch.
 
 ## Generate and preview
 ```bash
@@ -12,7 +12,7 @@ bash scripts/submitCondorTrackCaloMatch.sh --run 79528 --build-tag ana585_2026p0
 Explicit tags create `fileLists/TAG/runRUN/file_runRUN_NN.list`; the one-argument generator and submission without `--build-tag` retain `fileLists/runRUN/` compatibility. Existing numbered lists are never intentionally overwritten; archive before regenerating. New rows are `EVENTS ABSOLUTE_DST_PATH SKIP`; existing basename rows still work. Group NN is the first two digits of the five-digit segment, not the calorimeter segment. The defaults assume up to 1000 events per tracking DST (verify entries and synchronization; optional TRACKCALO_EVENTS_PER_FILE and TRACKCALO_EVENTS_PER_JOB overrides).
 
 ## CDB
-Default `calo003`; use `--cdb-tag newcdbtag` for a legacy Condor comparison, or `TRACKCALO_CDB_TAG=newcdbtag` for interactive jobs. Direct ROOT calls take optional last argument `cdbTag`. The wrapper accepts CDB tag as argument 12 (after requireVertexMembership). Run number remains the CDB timestamp. Compare calibration dumps for both tags in separate ROOT processes; confirm required tracking geometry, MBD, calorimeter geometry and status/energy calibration payloads. `CDBInterface::Print()` logs the actual resolved payloads at the end of the macro. Confirm with calibration experts that calo003 is frozen and covers the chosen runs.
+Default `calo003`; use `--cdb-tag newcdbtag` for a legacy Condor comparison, or `TRACKCALO_CDB_TAG=newcdbtag` for interactive jobs. Direct ROOT calls take `cdbTag` at argument 13. The wrapper accepts CDB tag as argument 12 (after requireVertexMembership); its optional argument 13 enables vertex-selection QA (macro argument 14). See [the study guide](../studies/vertex_selection/README.md). Run number remains the CDB timestamp. Compare calibration dumps for both tags in separate ROOT processes; confirm required tracking geometry, MBD, calorimeter geometry and status/energy calibration payloads. `CDBInterface::Print()` logs the actual resolved payloads at the end of the macro. Confirm with calibration experts that calo003 is frozen and covers the chosen runs.
 
 ## Interactive test
 ```bash
