@@ -233,7 +233,7 @@ echo "Tracking production: ${build_tag:-inferred from legacy lists}"
 echo "Groups: ${#selected[@]}"
 echo "Total Condor jobs (queue rows): $total_jobs"
 echo "Settings from submit template (OutDir is a base path):"
-grep -Ei '^[[:space:]]*(JetMode|minTowerPt|CdbTag|OutDir|RepoDir|arguments)[[:space:]]*=' "$temp_job" || true
+grep -Ei '^[[:space:]]*(JetMode|minTowerPt|CdbTag|VertexSelectionQA|WriteJetChargeTree|OutDir|RepoDir|arguments)[[:space:]]*=' "$temp_job" || true
 for i in "${!selected[@]}"; do
   echo "  Run ${selected_runs[i]}, ${selected[i]##*/} (${selected_tags[i]}): ${counts[i]} jobs"
 done

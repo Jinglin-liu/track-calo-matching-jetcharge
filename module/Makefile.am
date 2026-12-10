@@ -41,13 +41,16 @@ pkginclude_HEADERS = \
   TrackToCalo.h \
   TrackVertexMembership.h \
   TriggerSelection.h \
-  VertexSelection.h
+  VertexSelection.h \
+  VertexSelectionQA.h \
+  VertexSelectionQACandidates.h
 
 libtrack_to_calo_la_SOURCES = \
   JetChargeTreeMaker.cc \
   TrackToCalo.cc \
   TriggerSelection.cc \
-  VertexSelection.cc
+  VertexSelection.cc \
+  VertexSelectionQA.cc
 
 ################################################
 # linking tests

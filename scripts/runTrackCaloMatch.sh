@@ -52,6 +52,12 @@ triggerName=${10:-Jet 10 GeV + MBD NS >= 1}
 # Optional argument 11 overrides the HTCondor environment configuration.
 requireVertexMembership=${11:-${TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP:-true}}
 cdbTag=${12:-${TRACKCALO_CDB_TAG:-calo003}}
+# Optional argument 13: pre-selection QA, independent of jet-charge output.
+enableVertexSelectionQA=${13:-${TRACKCALO_VERTEX_SELECTION_QA:-false}}
+if [[ "$enableVertexSelectionQA" != true && "$enableVertexSelectionQA" != false ]]; then
+  echo 'ERROR: vertex selection QA must be true or false (argument 13)' >&2
+  exit 1
+fi
 if [[ ! "$cdbTag" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
   echo "ERROR: invalid CDB tag: $cdbTag" >&2
   exit 1
@@ -122,7 +128,7 @@ fi
 #printenv
 
 echo running: runTrackCaloMatch.sh $*
-root.exe -q -b "Fun4All_TrackCaloMatch.C(${nEvents},\"${inDst}\",\"${outDir}\",${nSkip},false,${writeJetChargeTree},\"${jetMode}\",${enableTrackToCalo},${minTowerPt},${enableEventSelection},\"${triggerName}\",${requireVertexMembership},\"${cdbTag}\")"
+root.exe -q -b "Fun4All_TrackCaloMatch.C(${nEvents},\"${inDst}\",\"${outDir}\",${nSkip},false,${writeJetChargeTree},\"${jetMode}\",${enableTrackToCalo},${minTowerPt},${enableEventSelection},\"${triggerName}\",${requireVertexMembership},\"${cdbTag}\",${enableVertexSelectionQA})"
 status=$?
 
 echo "ROOT exit status: $status"

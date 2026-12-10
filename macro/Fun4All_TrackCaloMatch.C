@@ -49,6 +49,7 @@
 #include <track_to_calo/JetChargeTreeMaker.h>
 #include <track_to_calo/TriggerSelection.h>
 #include <track_to_calo/VertexSelection.h>
+#include <track_to_calo/VertexSelectionQA.h>
 #include <calotrigger/TriggerRunInfoReco.h>
 #include <mbd/MbdReco.h>
 #include <trackbase_historic/SvtxTrack.h>
@@ -193,7 +194,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
                 const bool enableEventSelection = true,
                 const std::string triggerName = "Jet 10 GeV + MBD NS >= 1",
                 const bool requireVertexMembership = true,
-                const std::string cdbTag = "calo003")
+                const std::string cdbTag = "calo003",
+                const bool enableVertexSelectionQA = false)
 {
     // Nominal vertex charge requires a valid event-selected tracking vertex.
     if (writeJetChargeTree && requireVertexMembership && !enableEventSelection)
@@ -215,6 +217,15 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
     {
         std::cerr << "Invalid minTowerPt: " << minTowerPt
                   << " (must be finite and >= 0 GeV/c)" << std::endl;
+        gSystem->Exit(1);
+        return;
+    }
+
+    // The comparison sample is defined by the existing scaled GL1 trigger.
+    // A QA-only run still uses trigger selection, but stops before vertex rejection.
+    if (enableVertexSelectionQA && (!enableEventSelection || !TrackToCaloReco::get_calo_info))
+    {
+        std::cerr << "VertexSelectionQA requires event selection and calorimeter/MBD input" << std::endl;
         gSystem->Exit(1);
         return;
     }
@@ -511,6 +522,35 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         {
             // Official MbdReco reuses the MBD raw container from CALOFITTING.
             se->registerSubsystem(new MbdReco());
+        }
+
+        // Both vertex maps are available now. Record before GlobalVertexReco
+        // or VertexSelection can modify associations or reject events.
+        if (enableVertexSelectionQA)
+        {
+            std::string qaPath = outDir;
+            if (!qaPath.empty() && qaPath.back() != '/') qaPath += "/";
+            if (!qaPath.empty()) gSystem->mkdir(qaPath.c_str(), true);
+            qaPath += "vertex_selection_qa_" + nice_runnumber.str()
+                    + "_" + nice_segment.str() + "_" + nice_skip.str() + ".root";
+            auto* vertexQA = new VertexSelectionQA();
+            vertexQA->setOutputFile(qaPath);
+            se->registerSubsystem(vertexQA);
+
+            // Study-only jobs do not need towers, jets, track projection or
+            // nominal vertex rejection. Avoid that expensive downstream work.
+            if (!writeJetChargeTree && !enableTrackToCalo)
+            {
+                se->skip(nSkip);
+                const int runStatus = se->run(nEvents);
+                const int endStatus = se->End();
+                se->PrintTimer();
+                std::cout << "CDB Files used:" << std::endl;
+                CDBInterface::instance()->Print();
+                delete se;
+                gSystem->Exit(runStatus < 0 || endStatus != 0 ? 1 : 0);
+                return;
+            }
         }
 
         if (writeJetChargeTree)

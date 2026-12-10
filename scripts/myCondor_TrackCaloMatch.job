@@ -36,8 +36,12 @@ minTowerPt            = 0.0
 # getenv=False: explicitly propagate it to the wrapper with environment.
 VertexMembershipNominal = true
 CdbTag                = calo003
-environment           = "TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP=$(VertexMembershipNominal) TRACKCALO_CDB_TAG=$(CdbTag)"
-arguments             = $(events) $(file) $(OutDir) $(skip) true $(JetMode) false $(minTowerPt)
+# Defaults retain the existing production behavior. For a dedicated study,
+# set VertexSelectionQA=true and WriteJetChargeTree=false, with a new OutDir.
+VertexSelectionQA     = false
+WriteJetChargeTree    = true
+environment           = "TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP=$(VertexMembershipNominal) TRACKCALO_CDB_TAG=$(CdbTag) TRACKCALO_VERTEX_SELECTION_QA=$(VertexSelectionQA)"
+arguments             = $(events) $(file) $(OutDir) $(skip) $(WriteJetChargeTree) $(JetMode) false $(minTowerPt)
 
 # The input is an absolute DST path or legacy basename. Use the driver for tagged lists.
 queue events,file,skip from $(RepoDir)/fileLists/run79516/file_run79516_00.list
