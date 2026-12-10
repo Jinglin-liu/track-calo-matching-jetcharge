@@ -8,6 +8,7 @@
 #include <globalvertex/SvtxVertex.h>
 #include <globalvertex/SvtxVertexMap.h>
 #include <phool/getClass.h>
+#include <tpcconditions/TpcConditions.h>
 
 #include <TFile.h>
 #include <TTree.h>
@@ -36,6 +37,11 @@ int VertexSelectionQA::Init(PHCompositeNode*)
   m_tree = new TTree("VertexSelectionQATree", "Tracking vertex candidates before event rejection");
 
 #define BRANCH(name, member) m_tree->Branch(name, &member)
+  BRANCH("vertex_qa_version", m_schemaVersion);
+  BRANCH("tpc_conditions_available", m_tpcConditionsAvailable);
+  BRANCH("finite_mbd_key", m_finiteMbdKey);
+  BRANCH("finite_mbd_z", m_finiteMbdZ);
+  BRANCH("finite_mbd_crossing", m_finiteMbdCrossing);
   BRANCH("run", m_run);
   BRANCH("event", m_event);
   BRANCH("event_index", m_eventIndex);
@@ -51,12 +57,15 @@ int VertexSelectionQA::Init(PHCompositeNode*)
   BRANCH("n_vertices_within_6cm", m_nWithin6);
   BRANCH("highest_occupancy_index", m_highestIndex);
   BRANCH("closest_mbd_index", m_closestIndex);
-  BRANCH("highest_within_6cm_index", m_highestWithin6Index);
+  BRANCH("busiest_near_mbd_index", m_busiestNearMbdIndex);
   BRANCH("n_highest_ties", m_nHighestTies);
   BRANCH("n_closest_ties", m_nClosestTies);
   BRANCH("same_vertex", m_sameVertex);
   BRANCH("highest_occupancy_pass_6cm", m_highestPass6);
   BRANCH("closest_mbd_pass_6cm", m_closestPass6);
+  BRANCH("highest_occupancy_accept", m_highestAccept);
+  BRANCH("closest_mbd_accept", m_closestAccept);
+  BRANCH("busiest_near_mbd_accept", m_busiestNearAccept);
   BRANCH("vertex_key", m_vertexKey);
   BRANCH("vertex_id", m_vertexId);
   BRANCH("vertex_z", m_vertexZ);
@@ -71,15 +80,20 @@ int VertexSelectionQA::Init(PHCompositeNode*)
 void VertexSelectionQA::resetEvent()
 {
   m_run = m_event = -1;
+  m_tpcConditionsAvailable = 0;
   m_nFiniteMbd = m_nCrossing0Mbd = 0;
+  m_finiteMbdKey.clear();
+  m_finiteMbdZ.clear();
+  m_finiteMbdCrossing.clear();
   m_mbdCrossing = -1;
   m_hasValidMbd = m_mbdZPass = 0;
   m_mbdZ = std::numeric_limits<double>::quiet_NaN();
   m_nTrackingVertices = m_nCrossing0Vertices = m_nEligible = 0;
   m_nWithin6 = -1;
-  m_highestIndex = m_closestIndex = m_highestWithin6Index = -1;
+  m_highestIndex = m_closestIndex = m_busiestNearMbdIndex = -1;
   m_nHighestTies = m_nClosestTies = 0;
   m_sameVertex = m_highestPass6 = m_closestPass6 = -1;
+  m_highestAccept = m_closestAccept = m_busiestNearAccept = -1;
   m_vertexKey.clear();
   m_vertexId.clear();
   m_vertexZ.clear();
@@ -106,23 +120,27 @@ int VertexSelectionQA::process_event(PHCompositeNode* topNode)
   m_event = header->get_EvtSequence();
   m_eventIndex = m_entries;
 
-  // Match the existing VertexSelection MBD definition: exactly one finite
-  // vertex, then |z| < 10. Also save crossing information for a collaborator
-  // cross-check; do not introduce a new MBD-crossing cut here.
-  const MbdVertex* singleMbd = nullptr;
+  // Bad GainOK/FieldOK events are vetoed upstream. Missing conditions
+  // are allowed by TpcConditionsReco; record availability for cross-checks.
+  const auto* conditions = findNode::getClass<TpcConditions>(topNode, "TpcConditions");
+  m_tpcConditionsAvailable = conditions && conditions->get_ConditionsAvailable();
+
+  // First finite crossing-0 MBD reference, then inclusive z cut.
+  // Save all finite MBD candidates to audit that choice offline.
   for (const auto& [key, v] : *mbd)
   {
     if (!v || !std::isfinite(v->get_z())) continue;
     ++m_nFiniteMbd;
-    if (v->get_beam_crossing() == 0) ++m_nCrossing0Mbd;
-    singleMbd = v;
-  }
-  if (m_nFiniteMbd == 1)
-  {
+    m_finiteMbdKey.push_back(key);
+    m_finiteMbdZ.push_back(v->get_z());
+    m_finiteMbdCrossing.push_back(v->get_beam_crossing());
+    if (v->get_beam_crossing() != 0) continue;
+    ++m_nCrossing0Mbd;
+    if (m_hasValidMbd) continue;
     m_hasValidMbd = 1;
-    m_mbdZ = singleMbd->get_z();
-    m_mbdCrossing = singleMbd->get_beam_crossing();
-    m_mbdZPass = std::abs(m_mbdZ) < 10.;
+    m_mbdZ = v->get_z();
+    m_mbdCrossing = 0;
+    m_mbdZPass = std::abs(m_mbdZ) <= 10.;
   }
 
   std::vector<VertexSelectionQAUtils::Candidate> candidates;
@@ -132,9 +150,8 @@ int VertexSelectionQA::process_event(PHCompositeNode* topNode)
     ++m_nTrackingVertices;
     if (v->get_beam_crossing() != 0 || !std::isfinite(v->get_z())) continue;
     ++m_nCrossing0Vertices;
-    if (std::abs(v->get_z()) >= 10.) continue;
 
-    // Record the entire eligible set even when the event fails MBD selection.
+    // Save all finite crossing-0 candidates, including outside the z window.
     // Occupancy is raw vertex-list size, not the jet-charge accepted-track count.
     const double z = v->get_z();
     const auto ntracks = static_cast<unsigned int>(v->size_tracks());
@@ -147,17 +164,17 @@ int VertexSelectionQA::process_event(PHCompositeNode* topNode)
         : std::numeric_limits<double>::quiet_NaN();
     m_vertexDeltaZ.push_back(dz);
     m_vertexAbsDeltaZ.push_back(std::abs(dz));
-    m_vertexWithin6.push_back(m_hasValidMbd ? (std::abs(dz) < 6. ? 1 : 0) : -1);
+    m_vertexWithin6.push_back(m_hasValidMbd ? (std::abs(dz) <= 6. ? 1 : 0) : -1);
   }
   m_nEligible = static_cast<int>(candidates.size());
 
   if (m_mbdZPass)
   {
-    // Ranking uses the full eligible set, not the subset surviving |dz| < 6.
+    // Rank first; apply winner occupancy, z and method-specific distance cuts.
     const auto choices = VertexSelectionQAUtils::choose(candidates, m_mbdZ);
     m_highestIndex = choices.highest;
     m_closestIndex = choices.closest;
-    m_highestWithin6Index = choices.highestWithin6;
+    m_busiestNearMbdIndex = choices.busiestNearMbd;
     m_nWithin6 = choices.nWithin6;
     m_nHighestTies = choices.nHighestTies;
     m_nClosestTies = choices.nClosestTies;
@@ -166,6 +183,9 @@ int VertexSelectionQA::process_event(PHCompositeNode* topNode)
       m_sameVertex = m_highestIndex == m_closestIndex;
       m_highestPass6 = m_vertexWithin6[m_highestIndex];
       m_closestPass6 = m_vertexWithin6[m_closestIndex];
+      m_highestAccept = VertexSelectionQAUtils::accepts(candidates[m_highestIndex], m_mbdZ, false);
+      m_closestAccept = VertexSelectionQAUtils::accepts(candidates[m_closestIndex], m_mbdZ, true);
+      m_busiestNearAccept = VertexSelectionQAUtils::accepts(candidates[m_busiestNearMbdIndex], m_mbdZ, true);
     }
   }
 

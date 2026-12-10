@@ -34,16 +34,21 @@ class VertexSelectionQA : public SubsysReco
 
   int m_run = -1, m_event = -1;
   std::uint64_t m_eventIndex = 0;
+  int m_schemaVersion = 2, m_tpcConditionsAvailable = 0;
   int m_nFiniteMbd = 0, m_nCrossing0Mbd = 0;
+  std::vector<unsigned int> m_finiteMbdKey;
+  std::vector<double> m_finiteMbdZ;
+  std::vector<int> m_finiteMbdCrossing;
   int m_mbdCrossing = -1, m_hasValidMbd = 0, m_mbdZPass = 0;
   double m_mbdZ = 0.;
   int m_nTrackingVertices = 0, m_nCrossing0Vertices = 0;
   int m_nEligible = 0, m_nWithin6 = 0;
 
   // Index into the candidate arrays, -1 when unavailable.
-  int m_highestIndex = -1, m_closestIndex = -1, m_highestWithin6Index = -1;
+  int m_highestIndex = -1, m_closestIndex = -1, m_busiestNearMbdIndex = -1;
   int m_nHighestTies = 0, m_nClosestTies = 0;
   int m_sameVertex = -1, m_highestPass6 = -1, m_closestPass6 = -1;
+  int m_highestAccept = -1, m_closestAccept = -1, m_busiestNearAccept = -1;
 
   // Map keys are retained separately from object IDs for robust cross-checks.
   std::vector<unsigned int> m_vertexKey, m_vertexId, m_vertexNTracks;

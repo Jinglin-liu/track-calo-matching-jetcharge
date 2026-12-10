@@ -1,4 +1,5 @@
 #include "VertexSelection.h"
+#include "VertexSelectionQACandidates.h"
 #include <fun4all/Fun4AllReturnCodes.h>
 #include <globalvertex/MbdVertex.h>
 #include <globalvertex/MbdVertexMap.h>
@@ -26,36 +27,37 @@ int VertexSelection::process_event(PHCompositeNode* topNode)
     return Fun4AllReturnCodes::ABORTRUN;
   }
   const MbdVertex* chosenMbd=nullptr;
+  int nCrossing0Mbd=0;
   for (const auto& [id,v] : *mbd) {
-    if (!v || !std::isfinite(v->get_z())) continue;
-    if (chosenMbd) {
-      ++m_multiMbd;
-      if (m_multiMbd<=3) std::cerr << Name() << ": ambiguous multiple MBD vertices\n";
-      return Fun4AllReturnCodes::ABORTEVENT;
-    }
-    chosenMbd=v;
+    if (!v || v->get_beam_crossing()!=0 || !std::isfinite(v->get_z())) continue;
+    ++nCrossing0Mbd;
+    if (!chosenMbd) chosenMbd=v;
   }
+  if (nCrossing0Mbd>1) ++m_multiMbd;
   if (!chosenMbd) return Fun4AllReturnCodes::ABORTEVENT;
   m_mbdZ=chosenMbd->get_z();
-  if (std::abs(m_mbdZ)>=10.f) return Fun4AllReturnCodes::ABORTEVENT;
+  if (std::abs(m_mbdZ)>10.f) return Fun4AllReturnCodes::ABORTEVENT;
   ++m_mbdPass;
 
-  const SvtxVertex* best=nullptr;
-  double bestDz=std::numeric_limits<double>::infinity();
+  std::vector<const SvtxVertex*> vertices;
+  std::vector<VertexSelectionQAUtils::Candidate> candidates;
   for (const auto& [id,v] : *trk) {
-    if (!v || v->get_beam_crossing()!=0) continue;
-    const double z=v->get_z();
-    if (!std::isfinite(z) || std::abs(z)>=10.) continue;
-    ++m_eligible;
-    const double dz=std::abs(z-static_cast<double>(m_mbdZ));
-    if (dz<bestDz) { best=v; bestDz=dz; }
+    if (!v || v->get_beam_crossing()!=0 || !std::isfinite(v->get_z())) continue;
+    vertices.push_back(v);
+    candidates.push_back({v->get_z(), static_cast<unsigned int>(v->size_tracks())});
   }
-  if (!best) return Fun4AllReturnCodes::ABORTEVENT;
+  m_eligible=static_cast<int>(candidates.size());
+  // Keep closest-MBD nominal, with the same candidate/cut rules as QA.
+  const auto choices=VertexSelectionQAUtils::choose(candidates,m_mbdZ);
+  if (choices.closest<0 || candidates[choices.closest].ntracks==0)
+    return Fun4AllReturnCodes::ABORTEVENT;
+  const auto* best=vertices[choices.closest];
   ++m_trackPass;
   m_trackZ=best->get_z();
-  m_deltaZ=static_cast<float>(bestDz);
+  m_deltaZ=static_cast<float>(std::abs(candidates[choices.closest].z-m_mbdZ));
   m_vertexId=best->get_id();
-  if (bestDz>=6.) return Fun4AllReturnCodes::ABORTEVENT;
+  if (!VertexSelectionQAUtils::accepts(candidates[choices.closest],m_mbdZ,true))
+    return Fun4AllReturnCodes::ABORTEVENT;
   ++m_pass;
   m_passed=true;
   return Fun4AllReturnCodes::EVENT_OK;
@@ -63,9 +65,9 @@ int VertexSelection::process_event(PHCompositeNode* topNode)
 int VertexSelection::End(PHCompositeNode*)
 {
   std::cout << Name() << " cutflow: input_after_trigger=" << m_input
-            << " mbd_|z|<10=" << m_mbdPass
-            << " crossing0_track_|z|<10=" << m_trackPass
-            << " |dz|<6=" << m_pass
-            << " multiple_MBD=" << m_multiMbd << '\n';
+            << " mbd_|z|<=10=" << m_mbdPass
+            << " selected_crossing0_nonempty=" << m_trackPass
+            << " |z|<=10_and_|dz|<=6=" << m_pass
+            << " multiple_finite_crossing0_MBD=" << m_multiMbd << '\n';
   return Fun4AllReturnCodes::EVENT_OK;
 }

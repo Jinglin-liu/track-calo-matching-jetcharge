@@ -60,6 +60,7 @@
 #include <track_to_calo/VertexSelectionQA.h>
 #include <calotrigger/TriggerRunInfoReco.h>
 #include <mbd/MbdReco.h>
+#include <tpcconditions/TpcConditionsReco.h>
 #include <trackbase_historic/SvtxTrack.h>
 
 #include <stdio.h>
@@ -124,6 +125,7 @@ R__LOAD_LIBRARY(libjetbase.so)
 R__LOAD_LIBRARY(libjetbackground.so)
 R__LOAD_LIBRARY(libcalotrigger.so)
 R__LOAD_LIBRARY(libmbd.so)
+R__LOAD_LIBRARY(libTpcConditions.so)
 
 bool IsListFile = false;
 bool IsDstFile = false;
@@ -366,6 +368,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         triggerSelection = new TriggerSelection();
         triggerSelection->setTriggerName(triggerName);
         se->registerSubsystem(triggerSelection);
+        // Match v22's upstream GainOK/FieldOK veto before both vertex paths.
+        se->registerSubsystem(new TpcConditionsReco());
     }
 
     std::stringstream nice_runnumber;

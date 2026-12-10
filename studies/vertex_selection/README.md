@@ -11,84 +11,65 @@ Baseline: merged `main` at `dca4421`, ana585 tracking input
 `calo003`. See [production validation](../../scripts/RUN25_PRODUCTION_VALIDATION.md)
 for segment mapping and required environment checks.
 
-Reference collaborator code (snapshot `3aeb7a243c4f8b143a5388ac99cb57f569e29f9c`):
-[Fun4All_trackCaloQA_data.C](https://github.com/Jinglin-liu/analysis/blob/3aeb7a243c4f8b143a5388ac99cb57f569e29f9c/track_EEC/track_calo_QA/macros/Fun4All_trackCaloQA_data.C#L185-L196),
-[trackCaloQA.cc](https://github.com/Jinglin-liu/analysis/blob/3aeb7a243c4f8b143a5388ac99cb57f569e29f9c/track_EEC/track_calo_QA/src/trackCaloQA.cc#L1667-L1756),
-and [trackJetEEC.cc](https://github.com/Jinglin-liu/analysis/blob/3aeb7a243c4f8b143a5388ac99cb57f569e29f9c/track_EEC/track_calo_QA/src/trackJetEEC.cc#L354-L385).
-The study uses their direct access to the MBD/Svtx maps, raw vertex-list
-occupancy, two independent rankings and no vertex merging. We deliberately
-retain our baseline strict cuts and map iteration order. The collaborator
-selects the first finite crossing-0 MBD vertex and can apply the tracking-z
-cut after ranking all finite crossing-0 candidates (their sorted-z order also
-resolves ties differently); we require a unique finite MBD vertex, save its
-crossing for comparison, and rank only candidates already satisfying
-`|z_trk| < 10 cm`. No collaborator-specific extra condition, jet, DCA,
-track-quality or vertex-merging cut is imported here.
+## v2 collaborator-compatible vertex definitions
 
-## Event processing
+Reference: [v22 ana585 macro](https://github.com/Jinglin-liu/analysis/blob/3aeb7a243c4f8b143a5388ac99cb57f569e29f9c/track_EEC/track_calo_QA/macros/full_v22/Fun4All_trackJetEEC_data_ana585.C),
+[trackJetEEC selection](https://github.com/Jinglin-liu/analysis/blob/3aeb7a243c4f8b143a5388ac99cb57f569e29f9c/track_EEC/track_calo_QA/src/trackJetEEC.cc#L354-L389),
+and [trackCaloQA pre-cut agreement](https://github.com/Jinglin-liu/analysis/blob/3aeb7a243c4f8b143a5388ac99cb57f569e29f9c/track_EEC/track_calo_QA/src/trackCaloQA.cc#L1667-L1786).
 
-```text
-Input DSTs + existing GL1 scaled trigger selection
-  -> tracking reconstruction if needed + MbdReco
-  -> VertexSelectionQA (writes even events with no usable vertex)
-  -> GlobalVertexReco / VertexSelection (current closest choice, |dz| < 6)
-  -> calorimeter reconstruction / optional JetChargeTreeMaker and TrackToCalo
-```
+GL1 trigger -> TpcConditionsReco -> MbdReco -> non-filtering VertexSelectionQA
+-> GlobalVertexReco / VertexSelection -> optional jet/track-calo processing.
+TpcConditionsReco is registered after the trigger (before tracking and MBD
+processing). It rejects bad GainOK/FieldOK events when conditions are
+available; unavailable conditions are allowed by the framework. Check
+availability in the summary. QA-only avoids downstream jet reconstruction.
 
-The QA module is registered **immediately after MbdReco**, before
-GlobalVertexReco and VertexSelection. Ordinary event quality failures
-always return EVENT_OK. Missing required nodes or failed output creation
-are run errors. The study sample includes events that reach this module
-after upstream processing and the scaled GL1 trigger; it is **not** a
-minimum-bias or untriggered pp sample. If both jet-charge and TrackToCalo
-outputs are disabled, QA-only mode ends registration at the QA module and
-avoids downstream vertex rejection, tower calibration, projection and jets.
+- First finite crossing-0 MBD vertex in map order, then inclusive
+  |z_MBD| <= 10 cm; no fallback to another MBD vertex.
+- Rank all finite crossing-0 tracking vertices, before tracking-z cut.
+  Raw occupancy is SvtxVertex::size_tracks(), not analysis-selected tracks.
+- A: unrestricted busiest; B: MBD-closest; C: v22 busiest-near-MBD.
+  C starts at B, replaces only for strictly larger occupancy within
+  |dz| <= 6 cm, and retains B if none are within the window.
+- Rank in ascending z. Exact equal z retains map order (deterministic
+  secondary rule; collaborator std::sort does not specify equal-z order).
+- All winners require nonzero occupancy and |z_trk| <= 10 cm. B and C also
+  require |dz| <= 6 cm. A matches kVtxMostTracks (no distance cut); its
+  additional symmetric 6 cm diagnostic is reported separately. No reranking.
+- Nominal production stays closest-MBD, with the updated vertex rules.
+  Jet/track cuts, jet-charge and event-counting workflows, CDB tag and
+  calorimeter input stay unchanged.
 
-### Candidate definitions
+## ROOT schema v2
 
-- MBD reference: exactly one finite MBD vertex, then strict |z_MBD| < 10 cm.
-  MBD crossing is recorded but not used as an additional cut.
-- Eligible tracking candidates: crossing 0, finite z, strict |z_trk| < 10 cm.
-  Record the full set even in events failing MBD acceptance.
-- Highest occupancy: largest `SvtxVertex::size_tracks()` (raw vertex-list
-  size, **not** accepted jet-charge tracks).
-- Closest MBD: smallest |z_trk - z_MBD|.
-- Both choices rank the **full eligible set before** the strict |dz| < 6 cm
-  requirement. Both ties retain the first SvtxVertexMap entry, independently;
-  exact ties are counted. No vertex merging or DCA reassociation.
-- Optional third candidate: highest occupancy among candidates satisfying
-  |dz| < 6 cm, for an offline comparison of a near-MBD occupancy strategy.
-
-## ROOT schema
-
-One entry per event reaching QA, in
+One entry per event reaching QA in
 `vertex_selection_qa_RUN_SEGMENT_SKIP.root`, TTree `VertexSelectionQATree`.
+**Regenerate into a fresh directory. Never mix v1 and v2 trees.** The reader
+rejects pre-v2 trees. Candidate arrays retain original map order.
 
 | Branch | Meaning |
 |---|---|
-| run, event, event_index | EventHeader run/event; job-local index |
-| n_finite_mbd_vertices, n_crossing0_mbd_vertices | Finite MBD vertices, and finite crossing-0 subset |
-| has_valid_mbd | 1 exactly one finite MBD vertex (before z cut), else 0 |
-| mbd_z, mbd_crossing | Unique finite MBD z and crossing; NaN/-1 if unavailable |
-| mbd_z_pass | Unique finite MBD and strict abs(z) < 10 cm |
+| vertex_qa_version | 2 |
+| run, event, event_index | EventHeader identifiers and job-local index |
+| tpc_conditions_available | 1 if available, else 0 |
+| finite_mbd_key, finite_mbd_z, finite_mbd_crossing | All finite MBD vertices in map order |
+| n_finite_mbd_vertices, n_crossing0_mbd_vertices | Counts of finite MBD and crossing-0 subset |
+| has_valid_mbd, mbd_crossing, mbd_z | First finite crossing-0 reference; 0/-1/NaN if none |
+| mbd_z_pass | Reference exists and abs(z) <= 10 cm |
 | n_tracking_vertices | Non-null tracking vertices |
-| n_crossing0_vertices | Finite crossing-0 tracking vertices before tracking-z cut |
-| n_eligible_vertices | Crossing-0 finite tracking vertices with abs(z) < 10 cm |
-| vertex_key, vertex_id | Map key and object ID for each eligible vertex |
-| vertex_z, vertex_ntracks | Eligible vertex position and raw occupancy |
-| vertex_delta_z, vertex_abs_delta_z | Signed z_trk - z_MBD and absolute difference; NaN without unique finite MBD |
-| vertex_within_6cm | 1 strict abs(dz) < 6, 0 fails, -1 without unique finite MBD |
-| highest_occupancy_index, closest_mbd_index | Index into candidate arrays (not ID); -1 when no accepted MBD or no candidate |
-| highest_within_6cm_index | Busiest eligible candidate within 6 cm; -1 if absent |
-| n_vertices_within_6cm | Candidate count within 6 cm; -1 when MBD z acceptance fails |
-| n_highest_ties, n_closest_ties | Number sharing the optimum, including winner (0 when undefined) |
-| same_vertex | 1 same index, 0 different, -1 undefined |
-| highest_occupancy_pass_6cm, closest_mbd_pass_6cm | 1 passes, 0 fails, -1 undefined |
+| n_crossing0_vertices, n_eligible_vertices | All finite crossing-0 tracking vertices (identical in v2) |
+| vertex_key, vertex_id, vertex_z, vertex_ntracks | All candidates, including outside-z and empty |
+| vertex_delta_z, vertex_abs_delta_z, vertex_within_6cm | Signed/absolute distance and inclusive distance flag; NaN/NaN/-1 if no reference |
+| highest_occupancy_index, closest_mbd_index, busiest_near_mbd_index | A/B/C winner indices; -1 if no MBD acceptance or no candidate |
+| n_vertices_within_6cm | Inclusive count, -1 when MBD fails |
+| n_highest_ties, n_closest_ties, same_vertex | Optimum multiplicities including winner, A/B agreement; 0/0/-1 if no choice |
+| highest_occupancy_pass_6cm, closest_mbd_pass_6cm | Distance only, before occupancy and z cuts; -1 if no choice |
+| highest_occupancy_accept, closest_mbd_accept, busiest_near_mbd_accept | Full vertex acceptance per v22; -1 if no choice |
 
-For example, `vertex_id[highest_occupancy_index]` is the highest-occupancy
-vertex's object ID, when that index is nonnegative. The indices are stored
-instead of duplicated candidate z, occupancy and distance scalars to keep
-the tree compact. All lengths are equal to n_eligible_vertices.
+Agreement is measured before winner rejection, separately for all (>=1)
+and multi (>=2) candidates. Full acceptance also reports the MBD-accepted
+denominator, including no-candidate events. Highest-only distance pass is
+impossible; full-acceptance differences in either direction are possible.
 
 ## Build and quick test (SDCC)
 
@@ -107,7 +88,7 @@ g++ -std=c++17 -Wall -Wextra -pedantic studies/vertex_selection/testVertexSelect
 
 dst=/sphenix/lustre01/sphnxpro/production/run3pp/physics/ana585_2026p006_v001/DST_TRKR_TRACKS/79528/DST_TRKR_TRACKS_run3pp_ana585_2026p006_v001-00079528-39555.root
 test -r "$dst"
-out="$PWD/root/vertexqa_ana585_calo003_smoke"
+out="$PWD/root/vertexqa_v2_ana585_calo003_smoke"
 mkdir -p "$out"
 bash scripts/runTrackCaloMatch.sh 1000 "$dst" "$out" 0 false unsubtracted false 0.0 true "Jet 10 GeV + MBD NS >= 1" true calo003 true
 ```
@@ -134,14 +115,14 @@ directory with wrapper argument 5 (writeJetChargeTree) set true; compare
 QA and JetChargeTree event IDs and verify the surviving QA
 `vertex_id[closest_mbd_index]`, MBD z, and `n_eligible_vertices` agree with
 `selected_vertex_id`, `mbd_vertex_z`, and `n_eligible_track_vertices` in the
-jet tree. The count with closest_mbd_pass_6cm==1 is the predicted count after
+jet tree. The count with closest_mbd_accept==1 is the predicted count after
 the baseline vertex cuts; downstream failures could further reduce jet-tree
 entries. Repeat with QA disabled to check production output invariance.
 
 ## Batch jobs
 
 Use a distinct OutDir in `scripts/myCondor_TrackCaloMatch.job`, e.g.
-`/sphenix/tg/tg01/jets/jlnliu/VertexSelectionQA/vertexqa_v1`. For the dedicated
+`/sphenix/tg/tg01/jets/jlnliu/VertexSelectionQA/vertexqa_v2`. For the dedicated
 study set:
 
 ```text
@@ -171,32 +152,29 @@ if that list exists. Do not overwrite prior group outputs.
 Use a local filename or wildcard restricted to the specific fresh QA output
 directory/group. Each matching file is opened and checked for the QA tree
 before chaining; empty per-job trees are allowed. The reader checks branch
-types for nonempty trees, vector lengths, MBD flags, strict cut boundaries,
+types for nonempty trees, vector lengths, MBD flags, inclusive cut boundaries,
 candidate rankings, tie counts and choice flags by recomputing from the
 arrays. Confirm the number of ROOT files and processed entries independently
 against the submitted jobs: a glob cannot detect an expected file that was
 never produced.
 
 ```bash
-root -l -b -q 'studies/vertex_selection/validateVertexSelectionQA.C("root/vertexqa_ana585_calo003_smoke/vertex_selection_qa_*.root")'
-root -l -b -q 'studies/vertex_selection/plotVertexSelectionQA.C("root/vertexqa_ana585_calo003_smoke/vertex_selection_qa_*.root","studies/vertex_selection/plots/smoke")'
+root -l -b -q 'studies/vertex_selection/validateVertexSelectionQA.C("root/vertexqa_v2_ana585_calo003_smoke/vertex_selection_qa_*.root")'
+root -l -b -q 'studies/vertex_selection/plotVertexSelectionQA.C("root/vertexqa_v2_ana585_calo003_smoke/vertex_selection_qa_*.root","studies/vertex_selection/plots/v2_smoke")'
 ```
 
 Output: 01_vertex_multiplicities.png, 02_choices_all.png,
-03_choices_multi.png, 04_agreement_acceptance.png, validation_summary.txt,
+03_choices_multi.png, 04_agreement_acceptance.png, 05_full_acceptance.png, validation_summary.txt,
 and vertex_selection_histograms.root. A zero-entry chain or invalid row
 fails validation. Small smoke samples may legitimately have zero eligible
 or multi-vertex events; agreement is then undefined, not zero percent.
 
-Agreement fractions are N(same choice)/N(eligible events), evaluated once for
-all MBD-accepted events with >=1 eligible vertex and once for the subset
-with >=2. Record separate acceptance counts for each ranking and their
-overlap. Since the closest distance is minimal, a busiest-only 6 cm pass is
-impossible; nonzero counts indicate a bug. Raw occupancy overflow is
-reported; no event is dropped from the numerical summary because of histogram
-axis limits.
+The summary includes A/B and C/B agreement, distance-only pass counts,
+full acceptance, zero-occupancy and outside-z winner counts, equal-z cases,
+and TPC conditions availability. Numeric statistics include plot overflow;
+the plotting report records clipped bins.
 
-## Initial SDCC smoke-test evidence
+## Historical v1 SDCC smoke-test evidence (not v2 validation)
 
 Run 79528, ana585 segment 39555, calo003, single tracking DST:
 991 input events, 13 scaled GL1 bit-18 passes, 13 QA entries. Both
@@ -226,3 +204,20 @@ this normal exhaustion; its exit status still needs a fresh SDCC test.
 - After this study, decide the nominal vertex strategy with collaborators and
   then evaluate charge/track efficiency and systematic effects. No final
   production selection change is implied here.
+
+## Cross-checks before meeting results
+
+- Verify TpcConditionsReco header/library and TPC_CONDITIONS availability
+  in the actual ana.585 installation. Compare trigger pass count and QA
+  count; confirm conditions and event identities against the collaborator.
+- The checked-in [triggerSelector.cc](https://github.com/Jinglin-liu/analysis/blob/3aeb7a243c4f8b143a5388ac99cb57f569e29f9c/track_EEC/src/triggerSelector.cc)
+  calls didTriggerFire("Jet 10 GeV") instead of the configured combined
+  Jet10+MBD name. Verify the actual installed collaborator library; do not
+  change our intended combined trigger based on an unverified runtime.
+- Compare the same tracking segments and event identities. The collaborator's
+  ana585 list requires matching seed files; our raw vertex QA does not.
+- GlobalVertexReco/TowerJetInput can use a different MBD entry in events
+  with multiple MBD vertices. For combined output compare jet_vertex_z
+  against mbd_vertex_z; this is not a QA-only ranking dependency.
+- Later track/jet/DCA/T1 cleanup does not enter raw vertex ranking. Match
+  those in the physics-impact study. CDB/calorimeter differences are deferred.

@@ -29,3 +29,5 @@ The production driver previews by default. For a small smoke test submit a singl
 bash scripts/submitCondorTrackCaloMatch.sh --run 79528 --build-tag ana585_2026p006_v001 --group 39 --submit
 ```
 The driver appends tracking tag, CDB tag and run to the base OutDir and substitutes RepoDir with the checkout path. Separate directories are still needed for different builds, physics cuts, or repeated campaigns with the same tags. No changes to the number of events per job, physics cuts, calorimeter production or Condor resource requests are implied by this migration.
+
+For the v2 vertex study, rebuild the module and verify libTpcConditions and TPC_CONDITIONS availability in the selected environment. Use a fresh output directory, since v1 QA files have different candidate/acceptance definitions. The jet-charge event-counting path, CDB tag and calorimeter input are unchanged. See the [v2 guide](../studies/vertex_selection/README.md) for the updated vertex rules and trigger-source cross-check.

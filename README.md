@@ -399,13 +399,15 @@ The official `MbdReco` is registered once, before `Global_Reco()`; its
 `createNodes()` detects the existing fitted `MbdRawContainer` from
 `DST_CALOFITTING` and automatically enables raw-DST processing. We do not
 use `DoOnlyFits()`, `SetCalPass(3)`, or a custom MBD reconstruction.
-`VertexSelection` reads `MbdVertexMap` and `SvtxVertexMap` directly,
-requiring finite MBD |z|<10 cm, crossing-0 tracking |z|<10 cm, and selecting
-the eligible tracking vertex closest to MBD with |delta z|<6 cm. All cuts
-are strict. Multiple finite distinct MBD vertices are treated as ambiguous
-and rejected. The `GlobalVertexReco` 3-sigma match is not used as the
-collaborator's 6-cm cut. Trigger rejection runs before track fitting; vertex
-rejection runs before tower calibration and jet reconstruction.
+With event selection enabled, TpcConditionsReco runs after the trigger and
+before MbdReco. It vetoes bad GainOK/FieldOK when conditions are available.
+VertexSelection uses the first finite crossing-0 MBD vertex with |z| <= 10 cm,
+ranks all finite crossing-0 tracking vertices by closest MBD distance (ties
+in ascending z, then map order), then rejects the chosen vertex if empty,
+|z| > 10 cm or |delta z| > 6 cm. No fallback is performed. The 6 cm cut is
+not the GlobalVertexReco match. Nominal remains closest-MBD; see v2 study
+guide for the alternative methods. Event-counting and track/jet cuts remain
+unchanged.
 
 The JetChargeTree now stores `mbd_vertex_z`, `track_vertex_z`,
 `vertex_delta_z`, `selected_vertex_id`, `n_eligible_track_vertices`,
@@ -417,7 +419,7 @@ For jet-charge jobs, `GlobalVertexReco` is configured MBD-only because
 `GlobalVertexv4::get_z()` favors SVTX in a combined global vertex. All
 unsubtracted tower inputs and the HIJetReco Sub1 inputs explicitly request
 `GlobalVertex::MBD`. With event selection enabled, `jet_vertex_z` should
-match `mbd_vertex_z`; the matched jets may change compared with earlier
+match `mbd_vertex_z` for the usual single-MBD case; multiple MBD entries need an explicit geometry cross-check. The matched jets may change compared with earlier
 outputs because their reconstructed tower directions have changed.
 
 The jet-charge tree additionally records diagnostic track membership via
@@ -483,10 +485,11 @@ set both wrapper arguments 9 and 11 to `false`.
 `VertexSelectionQA` writes a separate `VertexSelectionQATree` immediately
 after `MbdReco` and before `GlobalVertexReco` or `VertexSelection`. It
 compares the busiest and MBD-closest candidates **before** the 6 cm cut,
-including the zero-candidate population. The QA does not change nominal
-selection or jet charge. Enable it with wrapper argument 13 (after `cdbTag`),
+including the zero-candidate population. v2 aligns the nominal closest-MBD
+candidate/cut rules with the QA, but does not switch the nominal method or
+change jet-charge computation. Enable it with wrapper argument 13 (after `cdbTag`),
 macro argument 14, or `VertexSelectionQA = true` in the Condor template.
 Setting `WriteJetChargeTree = false` in that template gives a dedicated
-vertex-only job. Defaults preserve existing production behavior.
+vertex-only job. The QA flag remains off by default.
 See [the study guide](studies/vertex_selection/README.md) for branches,
 production commands, validation, and interpretation.
