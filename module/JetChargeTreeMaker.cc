@@ -112,6 +112,8 @@ int JetChargeTreeMaker::Init(PHCompositeNode*)
   BRANCH("trigger_bit",m_triggerBit);
   BRANCH("jet_charge_kappa", m_treeJetChargeKappa);
   BRANCH("track_jet_match_r", m_treeTrackJetMatchR);
+  // 0: all matched tracks; 1: only selected-vertex members.
+  BRANCH("require_vertex_membership_nominal", m_treeRequireVertexMembership);
   BRANCH("n_tracks", m_nTracks);
   BRANCH("n_jets", m_nJets);
   BRANCH("track_id", m_trackId);
@@ -152,9 +154,15 @@ int JetChargeTreeMaker::Init(PHCompositeNode*)
   BRANCH("jet_emcal_frac", m_jetEmcalFrac);
   BRANCH("jet_ihcal_frac", m_jetIhcalFrac);
   BRANCH("jet_ohcal_frac", m_jetOhcalFrac);
+  // Retain all-track quantities for backward-compatible comparisons.
   BRANCH("jet_charge", m_jetCharge);
   BRANCH("jet_charge_numerator", m_jetChargeNumerator);
   BRANCH("jet_n_matched_tracks", m_jetNMatchedTracks);
+  // Same jet axes and matching; vertex-only tracks contribute to this variant.
+  BRANCH("jet_charge_vertex", m_jetChargeVertex);
+  BRANCH("jet_charge_numerator_vertex", m_jetChargeNumeratorVertex);
+  BRANCH("jet_n_matched_tracks_vertex", m_jetNMatchedTracksVertex);
+  BRANCH("jet_charge_nominal", m_jetChargeNominal);
   BRANCH("jet_matched_track_pt_sum", m_jetMatchedTrackPtSum);
   BRANCH("jet_track_offset", m_jetTrackOffset);
   BRANCH("jet_track_index", m_jetTrackIndex);
@@ -199,6 +207,8 @@ void JetChargeTreeMaker::resetBranches()
   CLEAR(m_jetEmcalFrac); CLEAR(m_jetIhcalFrac); CLEAR(m_jetOhcalFrac);
   CLEAR(m_jetCharge); CLEAR(m_jetChargeNumerator);
   CLEAR(m_jetNMatchedTracks); CLEAR(m_jetMatchedTrackPtSum);
+  CLEAR(m_jetChargeVertex); CLEAR(m_jetChargeNumeratorVertex);
+  CLEAR(m_jetNMatchedTracksVertex); CLEAR(m_jetChargeNominal);
   CLEAR(m_jetTrackOffset); CLEAR(m_jetTrackIndex); CLEAR(m_jetTrackDeltaR);
   CLEAR(m_jetComponentOffset); CLEAR(m_jetComponentSource); CLEAR(m_jetComponentId);
   CLEAR(m_jetComponentEnergy); CLEAR(m_jetComponentEta); CLEAR(m_jetComponentPhi);
@@ -214,6 +224,7 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
   m_entryIndex = m_eventIndex++;
   m_treeJetChargeKappa = m_jetChargeKappa;
   m_treeTrackJetMatchR = m_trackJetMatchR;
+  m_treeRequireVertexMembership = m_requireVertexMembership ? 1 : 0;
   if (!std::isfinite(m_jetChargeKappa) || m_jetChargeKappa < 0.f ||
       !std::isfinite(m_trackJetMatchR) || m_trackJetMatchR <= 0.f)
   {
@@ -555,29 +566,57 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     matchedDeltaR[bestJet].push_back(static_cast<float>(bestDeltaR));
   }
 
-  // Flatten jet-to-track associations and calculate jet charge after all
-  // assignments are finalized. jet_track_offset has n_jets+1 entries.
+  // Both charges reuse the exclusive nearest-axis matching above; the legacy
+  // jet-to-track arrays remain unchanged. Missing vertex information is
+  // represented as NaN, not as a physical zero-charge jet.
+  const bool hasSelectedVertex = membership.available();
+  const float nan = std::numeric_limits<float>::quiet_NaN();
   m_jetTrackOffset.push_back(0);
   for (std::size_t j = 0; j < nJets; ++j)
   {
     double numerator = 0.;
+    double vertexNumerator = 0.;
     double ptSum = 0.;
+    int nVertexMatched = 0;
     for (std::size_t k = 0; k < matchedIndices[j].size(); ++k)
     {
       const unsigned int i = matchedIndices[j][k];
       m_jetTrackIndex.push_back(i);
       m_jetTrackDeltaR.push_back(matchedDeltaR[j][k]);
-      numerator += m_trackCharge[i] * std::pow(m_trackPt[i], m_jetChargeKappa);
+      // Compute once, then include it in the vertex-only numerator only
+      // when this accepted track belongs to the selected SvtxVertex.
+      const double contribution =
+          m_trackCharge[i] * std::pow(m_trackPt[i], m_jetChargeKappa);
+      numerator += contribution;
       ptSum += m_trackPt[i];
+      if (hasSelectedVertex && m_trackInSelectedVertex[i] == 1)
+      {
+        vertexNumerator += contribution;
+        ++nVertexMatched;
+      }
     }
     m_jetTrackOffset.push_back(static_cast<unsigned int>(m_jetTrackIndex.size()));
     m_jetNMatchedTracks.push_back(static_cast<int>(matchedIndices[j].size()));
     m_jetMatchedTrackPtSum.push_back(static_cast<float>(ptSum));
     m_jetChargeNumerator.push_back(static_cast<float>(numerator));
     const double jetPt = m_jetPt[j];
-    m_jetCharge.push_back(jetPt > 0.
-        ? static_cast<float>(numerator / std::pow(jetPt, m_jetChargeKappa))
-        : std::numeric_limits<float>::quiet_NaN());
+    const double denominator = (std::isfinite(jetPt) && jetPt > 0.)
+        ? std::pow(jetPt, m_jetChargeKappa) : 0.;
+    const float allCharge = denominator > 0.
+        ? static_cast<float>(numerator / denominator) : nan;
+    const float vertexCharge = (hasSelectedVertex && denominator > 0.)
+        ? static_cast<float>(vertexNumerator / denominator) : nan;
+    m_jetCharge.push_back(allCharge);
+    m_jetChargeVertex.push_back(vertexCharge);
+
+    // Valid vertex + no matched members => Q_vertex=0; no vertex => NaN.
+    m_jetChargeNumeratorVertex.push_back(
+        hasSelectedVertex ? static_cast<float>(vertexNumerator) : nan);
+    m_jetNMatchedTracksVertex.push_back(hasSelectedVertex ? nVertexMatched : -1);
+
+    // Only the nominal alias follows the configurable membership switch.
+    m_jetChargeNominal.push_back(
+        m_requireVertexMembership ? vertexCharge : allCharge);
   }
 
   m_nTracks = static_cast<int>(m_trackId.size());

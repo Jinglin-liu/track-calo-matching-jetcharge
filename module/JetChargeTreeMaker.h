@@ -46,6 +46,8 @@ class JetChargeTreeMaker : public SubsysReco
   void setJetPtMin(float value) { m_jetPtMin = value; }
   void setJetChargeKappa(float value) { m_jetChargeKappa = value; }
   void setTrackJetMatchR(float value) { m_trackJetMatchR = value; }
+  // This selects only the nominal alias; both charge definitions are saved.
+  void setRequireVertexMembership(bool value) { m_requireVertexMembership = value; }
 
  private:
   void resetBranches();
@@ -58,6 +60,7 @@ class JetChargeTreeMaker : public SubsysReco
   float m_trackQualityMax = 300.f;
   int m_minTpcClusters = 22;
   bool m_requireCrossingZero = true;
+  bool m_requireVertexMembership = false; // standalone class: legacy default
   float m_jetPtMin = 0.f;
   float m_jetChargeKappa = 1.f;
   float m_trackJetMatchR = 0.4f;
@@ -79,6 +82,7 @@ class JetChargeTreeMaker : public SubsysReco
   int m_nSelectedVertexTracksPassingCuts=0; // subset passing existing track cuts
   int m_nEligible=0,m_triggerBit=-1;
   float m_treeJetChargeKappa = 1.f, m_treeTrackJetMatchR = 0.4f;
+  int m_treeRequireVertexMembership = 0; // explicit nominal mode: 0 all, 1 vertex
   int m_nTracks = 0, m_nJets = 0;
 
   std::vector<unsigned int> m_trackId;
@@ -98,8 +102,15 @@ class JetChargeTreeMaker : public SubsysReco
   std::vector<float> m_jetPx, m_jetPy, m_jetPz, m_jetE;
   std::vector<float> m_jetPt, m_jetEt, m_jetEta, m_jetPhi, m_jetMass;
   std::vector<float> m_jetEmcalFrac, m_jetIhcalFrac, m_jetOhcalFrac;
+  // The legacy branches always count every accepted track matched to a jet.
   std::vector<float> m_jetCharge, m_jetChargeNumerator, m_jetMatchedTrackPtSum;
   std::vector<int> m_jetNMatchedTracks;
+  // Vertex-associated charge uses only tracks in the selected SvtxVertex.
+  // If that vertex is unavailable: charge/numerator=NaN, count=-1.
+  std::vector<float> m_jetChargeVertex, m_jetChargeNumeratorVertex;
+  std::vector<int> m_jetNMatchedTracksVertex;
+  // Named nominal alias selected independently of legacy jet_charge.
+  std::vector<float> m_jetChargeNominal;
   // Matched track indices point into track_* arrays in this same event.
   std::vector<unsigned int> m_jetTrackOffset, m_jetTrackIndex;
   std::vector<float> m_jetTrackDeltaR;
