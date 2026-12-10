@@ -29,12 +29,16 @@ baseDir="${TRACKCALO_DST_BASE:-/sphenix/lustre01/sphnxpro/production}/${runSpeci
 [[ "$baseDir" == /* && "$baseDir" != *[[:space:]]* ]] || { echo "DST base must be an absolute path without whitespace" >&2; exit 2; }
 fileHeader="${dstType}_${runSpecies}_${buildTag}-${paddedRun}-"
 
+printf "Run:        %s\nProduction: %s\nDST type:   %s\n\n" "$run" "$buildTag" "$dstType"
+echo "Searching for DST files..."
+
 # Prefer the per-run layout, but do not assume a layout from the ANA number.
 candidates=("$baseDir/$run" "$baseDir/$runRange" "$baseDir/$runRange/dst")
 files=()
 directory=""
 for candidate in "${candidates[@]}"; do
   [[ -d "$candidate" ]] || continue
+  echo "  Checking: $candidate"
   matches=()
   for f in "$candidate"/"$fileHeader"[0-9][0-9][0-9][0-9][0-9].root; do
     [[ -f "$f" ]] && matches+=("$f")
@@ -54,6 +58,15 @@ if ((${#files[@]} == 0)); then
   exit 1
 fi
 
+case "$directory" in
+  "$baseDir/$run") layout="per-run" ;;
+  "$baseDir/$runRange") layout="run-range" ;;
+  *) layout="run-range/dst" ;;
+esac
+echo "Detected directory layout: $layout"
+echo "Directory: $directory"
+echo "Found ${#files[@]} DST files."
+
 # Preserve the existing 1000-event configuration unless explicitly overridden.
 # These are processing limits, not measured ROOT entry counts.
 nTotal=${TRACKCALO_EVENTS_PER_FILE:-1000}
@@ -68,15 +81,38 @@ if ((${#existing[@]})); then
   exit 1
 fi
 
+# The glob is sorted (LC_ALL=C), so each existing group is contiguous.
+totalGroups=0
+previousGroup=""
+for filepath in "${files[@]}"; do
+  filename=${filepath##*/}
+  segment=${filename#"$fileHeader"}
+  group=${segment:0:2}
+  if [[ "$group" != "$previousGroup" ]]; then
+    ((totalGroups+=1))
+    previousGroup=$group
+  fi
+done
+
+echo
+echo "Generating file lists..."
+
 # Write to a temporary directory, then publish completed groups.
 stage=$(mktemp -d "$outDir/.getFiles.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 jobs=0
+groupIndex=0
+previousGroup=""
 for filepath in "${files[@]}"; do
   filename=${filepath##*/}
   segment=${filename#"$fileHeader"}
   segment=${segment%.root}
   group=${segment:0:2}
+  if [[ "$group" != "$previousGroup" ]]; then
+    ((groupIndex+=1))
+    printf "[%3d/%d] Writing file_run%s_%s.list\n" "$groupIndex" "$totalGroups" "$run" "$group"
+    previousGroup=$group
+  fi
   for ((skip=0; skip<nTotal; skip+=nEvents)); do
     count=$nEvents
     if ((skip+count>nTotal)); then count=$((nTotal-skip)); fi
@@ -88,4 +124,4 @@ for list in "$stage"/*.list; do
   # Do not overwrite if another invocation created a list concurrently.
   ln "$list" "$outDir/${list##*/}"
 done
-printf "Run: %s\nProduction: %s\nDST type: %s\nDirectory: %s\nFiles: %s\nJobs: %s\nLists: %s\n" "$run" "$buildTag" "$dstType" "$directory" "${#files[@]}" "$jobs" "$outDir"
+printf "\nFile list generation complete.\nTotal DST files: %s\nTotal jobs:      %s\nTotal groups:    %s\nOutput: %s/\n" "${#files[@]}" "$jobs" "$totalGroups" "$outDir"
