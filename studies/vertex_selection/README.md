@@ -52,6 +52,7 @@ rejects pre-v2 trees. Candidate arrays retain original map order.
 | vertex_qa_version | 2 |
 | run, event, event_index | EventHeader identifiers and job-local index |
 | tpc_conditions_available | 1 if available, else 0 |
+| tpc_gain_ok, tpc_field_ok | 1 for available passing conditions; -1 if unavailable; validator flags a vetoed condition reaching QA |
 | finite_mbd_key, finite_mbd_z, finite_mbd_crossing | All finite MBD vertices in map order |
 | n_finite_mbd_vertices, n_crossing0_mbd_vertices | Counts of finite MBD and crossing-0 subset |
 | has_valid_mbd, mbd_crossing, mbd_z | First finite crossing-0 reference; 0/-1/NaN if none |
@@ -107,7 +108,7 @@ remaining entries; empty/invalid skip ranges, unreadable/recovered ROOT
 files, nonzero skip/run/end status, and a processed count different from
 the planned count still fail. Direct multi-input .list mode retains its
 strict status handling because synchronized length cannot be inferred
-from one DST. The normal combined jet-charge workflow is unchanged.
+from one DST. The combined jet-charge event-counting and exit-status workflow is unchanged.
 Check the planned/processed log and output counts before accepting a job.
 
 To cross-check against the production path, repeat in a **different** output
@@ -164,14 +165,19 @@ root -l -b -q 'studies/vertex_selection/plotVertexSelectionQA.C("root/vertexqa_v
 ```
 
 Output: 01_vertex_multiplicities.png, 02_choices_all.png,
-03_choices_multi.png, 04_agreement_acceptance.png, 05_full_acceptance.png, validation_summary.txt,
+03_choices_multi.png, 04_agreement_acceptance.png, 05_full_acceptance.png,
+06_busiest_near_mbd_all.png, 07_busiest_near_mbd_multi.png, validation_summary.txt,
 and vertex_selection_histograms.root. A zero-entry chain or invalid row
 fails validation. Small smoke samples may legitimately have zero eligible
 or multi-vertex events; agreement is then undefined, not zero percent.
 
 The summary includes A/B and C/B agreement, distance-only pass counts,
 full acceptance, zero-occupancy and outside-z winner counts, equal-z cases,
-and TPC conditions availability. Numeric statistics include plot overflow;
+and TPC conditions availability. Also report agreement among multi-vertex
+rows without occupancy ties, tie-independent maximum occupancy of the
+closest choice, and C/B agreement on common fully accepted events. The
+06/07 plots directly compare the collaborator's nominal C to B.
+Numeric statistics include plot overflow;
 the plotting report records clipped bins.
 
 ## Historical v1 SDCC smoke-test evidence (not v2 validation)
@@ -187,8 +193,9 @@ Both passed the 6 cm cut in 4/4 events. This is a smoke test, not a
 statistically meaningful comparison of the two physics choices.
 
 The original 1000-event test returned run=-1 after exhausting the
-991-entry tracking DST. The event-limit fix above is intended to avoid
-this normal exhaustion; its exit status still needs a fresh SDCC test.
+991-entry tracking DST. The event-limit fix subsequently returned status 0 in the user's SDCC test,
+and the combined v1 QA/jet-charge run completed. The updated v2 selection,
+TPC conditions and schema still require a fresh SDCC test.
 
 ## Remaining study constraints
 
@@ -203,7 +210,7 @@ this normal exhaustion; its exit status still needs a fresh SDCC test.
   eligibility with collaborators before interpreting differences.
 - After this study, decide the nominal vertex strategy with collaborators and
   then evaluate charge/track efficiency and systematic effects. No final
-  production selection change is implied here.
+  production method switch is implied here (common candidate/cut definitions were aligned in v2).
 
 ## Cross-checks before meeting results
 

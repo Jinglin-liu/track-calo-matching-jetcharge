@@ -39,6 +39,8 @@ int VertexSelectionQA::Init(PHCompositeNode*)
 #define BRANCH(name, member) m_tree->Branch(name, &member)
   BRANCH("vertex_qa_version", m_schemaVersion);
   BRANCH("tpc_conditions_available", m_tpcConditionsAvailable);
+  BRANCH("tpc_gain_ok", m_tpcGainOK);
+  BRANCH("tpc_field_ok", m_tpcFieldOK);
   BRANCH("finite_mbd_key", m_finiteMbdKey);
   BRANCH("finite_mbd_z", m_finiteMbdZ);
   BRANCH("finite_mbd_crossing", m_finiteMbdCrossing);
@@ -81,6 +83,7 @@ void VertexSelectionQA::resetEvent()
 {
   m_run = m_event = -1;
   m_tpcConditionsAvailable = 0;
+  m_tpcGainOK = m_tpcFieldOK = -1;
   m_nFiniteMbd = m_nCrossing0Mbd = 0;
   m_finiteMbdKey.clear();
   m_finiteMbdZ.clear();
@@ -124,6 +127,11 @@ int VertexSelectionQA::process_event(PHCompositeNode* topNode)
   // are allowed by TpcConditionsReco; record availability for cross-checks.
   const auto* conditions = findNode::getClass<TpcConditions>(topNode, "TpcConditions");
   m_tpcConditionsAvailable = conditions && conditions->get_ConditionsAvailable();
+  if (m_tpcConditionsAvailable)
+  {
+    m_tpcGainOK = conditions->get_GainOK();
+    m_tpcFieldOK = conditions->get_FieldOK();
+  }
 
   // First finite crossing-0 MBD reference, then inclusive z cut.
   // Save all finite MBD candidates to audit that choice offline.
@@ -190,7 +198,7 @@ int VertexSelectionQA::process_event(PHCompositeNode* topNode)
   }
 
   // Fill even for zero candidates or failed MBD cuts; normal quality outcomes
-  // NEVER reject events. The downstream production selection is unchanged.
+  // NEVER reject events. The downstream module applies the shared v2 rules.
   if (m_tree->Fill() < 0)
   {
     std::cerr << Name() << ": failed writing QA entry\n";

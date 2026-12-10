@@ -35,9 +35,10 @@ namespace
     {
     }
 
-    void fill(VertexQAStudy::Row& r)
+    void fill(VertexQAStudy::Row& r, bool near = false)
     {
-      const int h = *r.highest_occupancy_index, c = *r.closest_mbd_index;
+      const int h = near ? *r.busiest_near_mbd_index : *r.highest_occupancy_index;
+      const int c = *r.closest_mbd_index;
       highZ.Fill((*r.vertex_z)[h]); closeZ.Fill((*r.vertex_z)[c]);
       highDz.Fill((*r.vertex_delta_z)[h]); closeDz.Fill((*r.vertex_delta_z)[c]);
       highAbs.Fill((*r.vertex_abs_delta_z)[h]); closeAbs.Fill((*r.vertex_abs_delta_z)[c]);
@@ -54,7 +55,8 @@ namespace
     }
   };
 
-  void overlay(TH1D& high, TH1D& close, bool signedDz = false, bool absDz = false)
+  void overlay(TH1D& high, TH1D& close, bool signedDz = false, bool absDz = false,
+               const char* highLabel = "Highest occupancy", bool zCut = false)
   {
     high.SetLineColor(kRed + 1); high.SetLineWidth(2);
     close.SetLineColor(kBlue + 1); close.SetLineWidth(2);
@@ -64,26 +66,30 @@ namespace
     high.Draw("HIST"); close.Draw("HIST SAME");
     TLegend legend(.53, .72, .89, .88);
     legend.SetBorderSize(0);
-    legend.AddEntry(&high, "Highest occupancy", "l");
+    legend.AddEntry(&high, highLabel, "l");
     legend.AddEntry(&close, "Closest to MBD", "l");
     legend.DrawClone();
-    if (signedDz || absDz)
+    if (zCut || signedDz || absDz)
     {
       TLine cut;
       cut.SetLineStyle(2);
-      cut.DrawLine(6., 0., 6., high.GetMaximum());
-      if (signedDz) cut.DrawLine(-6., 0., -6., high.GetMaximum());
+      const double limit = zCut ? 10. : 6.;
+      cut.DrawLine(limit, 0., limit, high.GetMaximum());
+      if (zCut || signedDz) cut.DrawLine(-limit, 0., -limit, high.GetMaximum());
     }
   }
 
-  void drawChoices(ChoicePlots& p, const std::string& path)
+  void drawChoices(ChoicePlots& p, const std::string& path,
+                   const char* highLabel = "Highest occupancy")
   {
     TCanvas c("choice_canvas", "Vertex choice", 1500, 1000);
     c.Divide(3, 2);
-    c.cd(1); overlay(p.highZ, p.closeZ);
-    c.cd(2); overlay(p.highDz, p.closeDz, true);
-    c.cd(3); overlay(p.highAbs, p.closeAbs, false, true);
-    c.cd(4); overlay(p.highN, p.closeN);
+    c.cd(1); overlay(p.highZ, p.closeZ, false, false, highLabel, true);
+    c.cd(2); overlay(p.highDz, p.closeDz, true, false, highLabel);
+    c.cd(3); overlay(p.highAbs, p.closeAbs, false, true, highLabel);
+    c.cd(4); overlay(p.highN, p.closeN, false, false, highLabel);
+    p.compareDz.GetYaxis()->SetTitle((std::string(highLabel) + " |#Deltaz| [cm]").c_str());
+    p.compareN.GetYaxis()->SetTitle((std::string(highLabel) + " tracks").c_str());
     c.cd(5); p.compareDz.Draw("COLZ");
     c.cd(6); p.compareN.Draw("COLZ");
     c.SaveAs(path.c_str());
@@ -127,7 +133,7 @@ void plotVertexSelectionQA(const char* input, const char* outDir = "plots")
     h->GetXaxis()->SetBinLabel(2, "B: closest");
     h->GetXaxis()->SetBinLabel(3, "C: busiest near MBD");
   }
-  ChoicePlots all("all"), multi("multi");
+  ChoicePlots all("all"), multi("multi"), nearAll("near_all"), nearMulti("near_multi");
 
   const auto summary = VertexQAStudy::read(input, [&](VertexQAStudy::Row& r)
   {
@@ -152,10 +158,12 @@ void plotVertexSelectionQA(const char* input, const char* outDir = "plots")
         if (n >= 2) fullAcceptanceMulti.Fill(i);
       }
     all.fill(r);
+    nearAll.fill(r, true);
     if (n >= 2)
     {
       acceptanceMulti.Fill(outcome);
       multi.fill(r);
+      nearMulti.fill(r, true);
     }
   });
 
@@ -169,7 +177,7 @@ void plotVertexSelectionQA(const char* input, const char* outDir = "plots")
   }
   summary.print(report);
   // Numeric statistics include every event, even outside the plot axes.
-  for (auto* group : {&all, &multi})
+  for (auto* group : {&all, &multi, &nearAll, &nearMulti})
   {
     for (auto* h : {&group->highZ, &group->closeZ, &group->highDz, &group->closeDz,
                     &group->highAbs, &group->closeAbs, &group->highN, &group->closeN})
@@ -206,6 +214,8 @@ void plotVertexSelectionQA(const char* input, const char* outDir = "plots")
   full.cd(1); fullAcceptance.Draw("HIST TEXT0");
   full.cd(2); fullAcceptanceMulti.Draw("HIST TEXT0");
   full.SaveAs((dir + "/05_full_acceptance.png").c_str());
+  drawChoices(nearAll, dir + "/06_busiest_near_mbd_all.png", "Busiest near MBD");
+  drawChoices(nearMulti, dir + "/07_busiest_near_mbd_multi.png", "Busiest near MBD");
 
   TFile output((dir + "/vertex_selection_histograms.root").c_str(), "RECREATE");
   if (output.IsZombie())
@@ -217,6 +227,6 @@ void plotVertexSelectionQA(const char* input, const char* outDir = "plots")
   for (auto* h : {&mbdZ, &finiteMbd, &eligible, &within6, &category,
                   &acceptance, &acceptanceMulti, &ties, &fullAcceptance, &fullAcceptanceMulti})
     h->Write();
-  all.write(); multi.write();
+  all.write(); multi.write(); nearAll.write(); nearMulti.write();
   output.Close();
 }

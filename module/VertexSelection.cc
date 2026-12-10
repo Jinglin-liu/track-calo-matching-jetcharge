@@ -10,6 +10,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <vector>
 
 VertexSelection::VertexSelection(const std::string& name) : SubsysReco(name) {}
 

@@ -31,6 +31,8 @@ namespace VertexQAStudy
 #define VALUE(type, name) TTreeReaderValue<type> name{reader, #name}
     VALUE(int, vertex_qa_version);
     VALUE(int, tpc_conditions_available);
+    VALUE(int, tpc_gain_ok);
+    VALUE(int, tpc_field_ok);
     VALUE(std::vector<unsigned int>, finite_mbd_key);
     VALUE(std::vector<double>, finite_mbd_z);
     VALUE(std::vector<int>, finite_mbd_crossing);
@@ -71,6 +73,7 @@ namespace VertexQAStudy
       // Next() sets up the proxies. Check before dereferencing a branch.
 #define OK(name) (name.GetSetupStatus() >= 0)
       return OK(vertex_qa_version) && OK(tpc_conditions_available) &&
+          OK(tpc_gain_ok) && OK(tpc_field_ok) &&
           OK(finite_mbd_key) && OK(finite_mbd_z) && OK(finite_mbd_crossing) &&
           OK(highest_occupancy_accept) && OK(closest_mbd_accept) &&
           OK(busiest_near_mbd_accept) && OK(run) && OK(event) && OK(mbd_z) && OK(mbd_crossing) &&
@@ -93,6 +96,10 @@ namespace VertexQAStudy
       if (*vertex_qa_version != 2) return "unsupported QA schema";
       if (*tpc_conditions_available != 0 && *tpc_conditions_available != 1)
         return "TPC conditions flag";
+      if (*tpc_conditions_available ?
+          (*tpc_gain_ok != 1 || *tpc_field_ok != 1) :
+          (*tpc_gain_ok != -1 || *tpc_field_ok != -1))
+        return "TPC conditions veto/sentinels";
       if (*run < 0 || *event < 0) return "missing event identifier";
       const double mbd = *mbd_z;
       const auto nm = finite_mbd_z->size();
@@ -213,6 +220,8 @@ namespace VertexQAStudy
     long long highAccept = 0, closeAccept = 0, nearAccept = 0, highAccept6 = 0;
     long long highAcceptMulti = 0, closeAcceptMulti = 0, nearAcceptMulti = 0;
     long long nearAgree = 0, nearAgreeMulti = 0, nearOnly = 0, closeOnlyNear = 0;
+    long long aOnly = 0, bOnly = 0, bothAB = 0, bothBC = 0, sameBC = 0;
+    long long multiNoOccupancyTie = 0, multiNoOccupancyTieAgree = 0, multiClosestMaxOccupancy = 0;
     long long highZero = 0, closeZero = 0, nearZero = 0;
     long long highOutsideZ = 0, closeOutsideZ = 0, nearOutsideZ = 0;
     long long eligible = 0, multi = 0, agree = 0, agreeMulti = 0;
@@ -254,17 +263,26 @@ namespace VertexQAStudy
       const bool b = *r.closest_mbd_accept == 1;
       const bool c = *r.busiest_near_mbd_accept == 1;
       highAccept += a; closeAccept += b; nearAccept += c;
+      aOnly += a && !b; bOnly += b && !a; bothAB += a && b;
+      bothBC += b && c;
       highAccept6 += a && high;
       highAcceptMulti += multiple && a;
       closeAcceptMulti += multiple && b;
       nearAcceptMulti += multiple && c;
       const bool sameNear = *r.busiest_near_mbd_index == *r.closest_mbd_index;
       nearAgree += sameNear;
+      sameBC += b && c && sameNear;
       nearAgreeMulti += multiple && sameNear;
       nearOnly += c && !b;
       closeOnlyNear += b && !c;
       busiestWithin6Differs += !sameNear;
       const int h = *r.highest_occupancy_index, k = *r.closest_mbd_index, j = *r.busiest_near_mbd_index;
+      if (multiple)
+      {
+        multiNoOccupancyTie += *r.n_highest_ties == 1;
+        multiNoOccupancyTieAgree += *r.n_highest_ties == 1 && *r.same_vertex;
+        multiClosestMaxOccupancy += (*r.vertex_ntracks)[h] == (*r.vertex_ntracks)[k];
+      }
       highZero += (*r.vertex_ntracks)[h] == 0;
       closeZero += (*r.vertex_ntracks)[k] == 0;
       nearZero += (*r.vertex_ntracks)[j] == 0;
@@ -318,6 +336,11 @@ namespace VertexQAStudy
           << "\nEvents with equal tracking z (secondary map-order rule): " << equalZ << '\n';
       fraction("C vs B agreement, all", nearAgree, eligible);
       fraction("C vs B agreement, multi", nearAgreeMulti, multi);
+      fraction("A vs B agreement, multi without highest-occupancy ties",
+               multiNoOccupancyTieAgree, multiNoOccupancyTie);
+      fraction("Closest has maximum raw occupancy (tie-independent), multi",
+               multiClosestMaxOccupancy, multi);
+      fraction("C vs B agreement on common fully accepted events", sameBC, bothBC);
       fraction("A accepts (nonempty, |z|<=10; no distance cut)", highAccept, eligible);
       fraction("A accepts with additional |dz|<=6 (symmetric diagnostic)", highAccept6, eligible);
       fraction("B accepts (nonempty, |z|<=10, |dz|<=6)", closeAccept, eligible);
@@ -328,6 +351,8 @@ namespace VertexQAStudy
       fraction("A accepts / MBD-accepted events", highAccept, mbdAccepted);
       fraction("B accepts / MBD-accepted events", closeAccept, mbdAccepted);
       fraction("C accepts / MBD-accepted events", nearAccept, mbdAccepted);
+      out << "Full acceptance A/B: both=" << bothAB << " A only=" << aOnly
+          << " B only=" << bOnly << " neither=" << eligible - bothAB - aOnly - bOnly << '\n';
       out << "C only accepts vs B: " << nearOnly
           << "\nB only accepts vs C: " << closeOnlyNear
           << "\nSelected zero occupancy A/B/C: " << highZero << '/' << closeZero << '/' << nearZero
@@ -362,7 +387,7 @@ namespace VertexQAStudy
       auto* tree = file && !file->IsZombie()
           ? dynamic_cast<TTree*>(file->Get("VertexSelectionQATree")) : nullptr;
       if (!tree || !tree->GetBranch("vertex_qa_version") ||
-          !tree->GetBranch("busiest_near_mbd_accept"))
+          !tree->GetBranch("busiest_near_mbd_accept") || !tree->GetBranch("tpc_gain_ok"))
       {
         std::cerr << "Missing/unreadable or pre-v2 QA tree (regenerate in fresh directory): " << path << '\n';
         result.ioError = true;

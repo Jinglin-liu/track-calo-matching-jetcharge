@@ -35,6 +35,7 @@ class VertexSelectionQA : public SubsysReco
   int m_run = -1, m_event = -1;
   std::uint64_t m_eventIndex = 0;
   int m_schemaVersion = 2, m_tpcConditionsAvailable = 0;
+  int m_tpcGainOK = -1, m_tpcFieldOK = -1;
   int m_nFiniteMbd = 0, m_nCrossing0Mbd = 0;
   std::vector<unsigned int> m_finiteMbdKey;
   std::vector<double> m_finiteMbdZ;
