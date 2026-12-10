@@ -18,7 +18,7 @@ executable            = $(RepoDir)/scripts/runTrackCaloMatch.sh
 request_memory        = 6GB
 job_lease_duration    = 3600
 
-OutDir                = $(RepoDir)/root/trackcalomatch_0GeV_unsub_test
+OutDir                = $(RepoDir)/root/ana585_calo003_condor_test
 output                = $(RepoDir)/log/trackcalomatch_test-$(Cluster)-$(Process).out
 error                 = $(RepoDir)/log/trackcalomatch_test-$(Cluster)-$(Process).err
 log                   = /tmp/jlnliu/trackcalomatch_test-$(Cluster)-$(Process).log
@@ -30,5 +30,8 @@ JetMode               = unsubtracted
 minTowerPt            = 0.0
 arguments             = $(events) $(file) $(OutDir) $(skip) true $(JetMode) false $(minTowerPt)
 
-# The input is a DST basename; the wrapper uses getinputfiles.pl to resolve it.
-queue events,file,skip from $(RepoDir)/fileLists/file_run79516_00.list
+# Absolute DST paths and legacy basenames are accepted.
+# Explicit tag for this test; override with CdbTag=newcdbtag if needed.
+CdbTag                = calo003
+environment           = "TRACKCALO_CDB_TAG=$(CdbTag)"
+queue events,file,skip from $(RepoDir)/fileLists/ana585_2026p006_v001/run79528/file_run79528_39_test.list

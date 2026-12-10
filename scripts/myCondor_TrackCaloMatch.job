@@ -12,7 +12,7 @@ getenv                = False
 should_transfer_files = NO
 
 # Production template: submission driver generates a temporary .job per group,
-# appends _run<run> to the base OutDir, and overrides the queue-from line.
+# appends tracking production, CDB tag and run to OutDir, and overrides the queue-from line.
 # Never point at *_test lists.
 # Resolve all paths relative to the submit directory (repository root).
 RepoDir               = /sphenix/user/jlnliu/projects/track-calo-matching/track-calo-matching-jetcharge
@@ -35,8 +35,9 @@ minTowerPt            = 0.0
 # Only jet_charge_nominal follows this choice; both charges are always saved.
 # getenv=False: explicitly propagate it to the wrapper with environment.
 VertexMembershipNominal = true
-environment           = "TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP=$(VertexMembershipNominal)"
+CdbTag                = calo003
+environment           = "TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP=$(VertexMembershipNominal) TRACKCALO_CDB_TAG=$(CdbTag)"
 arguments             = $(events) $(file) $(OutDir) $(skip) true $(JetMode) false $(minTowerPt)
 
-# The input is a DST basename; the wrapper uses getinputfiles.pl to resolve it.
+# The input is an absolute DST path or legacy basename. Use the driver for tagged lists.
 queue events,file,skip from $(RepoDir)/fileLists/run79516/file_run79516_00.list
