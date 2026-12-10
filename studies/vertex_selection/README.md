@@ -1,5 +1,103 @@
 # Run25 pp tracking-vertex choice study
 
+## Current offline z-first study (A/B only)
+
+The completed v2 QA TTrees are the input, unchanged. Do not rerun Condor or
+reinstall the Fun4All modules for this study. The unchanged reader validates
+the legacy A/B/C indices and flags, which are not used for new ranking.
+
+### Selection and samples
+
+After the existing trigger, TPC conditions and finite crossing-0 MBD
+|z| <= 10 cm requirement, retain finite crossing-0 tracking vertices with
+|z| <= 10 cm (inclusive). Zero/one/multiple refer to this pool.
+A maximizes raw vertex track count; B minimizes absolute z_trk - z_MBD.
+Ties prefer smaller z, then original map order. Reject an empty winner
+after ranking; do not rerank. Distance is a separate inclusive
+post-ranking cut, initially 6 cm, identical for A and B.
+Method C is no longer part of the active offline analysis.
+
+Pages 02/03 and distance-only diagnostics use the chosen vertices before
+nonempty and distance rejection. Page 05 includes nonempty rejection for
+both methods, before and after the common 6 cm cut.
+The primary shape comparison uses a unique nonempty reference vertex
+when exactly one candidate is inside the z window, and both nonempty A/B
+winners on the same multi-candidate events. After the distance cut save
+both independent (each method passes) and common (both pass) multi-event
+samples; the reference gets the same cut. Also retain independent pre-cut
+histograms. Raw occupancy is not analysis-quality track multiplicity.
+
+### Run from the repository root (ana585)
+
+```bash
+source "$HOME/setup_ana585.sh"
+g++ -std=c++17 -Wall -Wextra -pedantic studies/vertex_selection/testVertexSelectionCandidates.cc -o /tmp/testVertexSelectionCandidates
+/tmp/testVertexSelectionCandidates
+
+baseDir=/sphenix/tg/tg01/jets/jlnliu/VertexSelectionQA
+input="$baseDir/vertexqa_v2_ana585_2026p006_v001_calo003_run79528/vertex_selection_qa_00079528_39*.root"
+out=studies/vertex_selection/plots/run79528_group39_zfirst
+root -l -b -q "studies/vertex_selection/plotVertexSelectionQA.C(\"$input\",\"$out\")" &&
+root -l -b -q "studies/vertex_selection/redrawVertexSelectionQA.C(\"$out/vertex_selection_histograms.root\",\"$out\")"
+```
+
+Check group 39 first, then use run-specific full-production wildcards and
+fresh output directories (run79528_zfirst and run81609_zfirst). Expected
+full-run input counts: 39,558 and 16,548 files, respectively. Histogram
+production performs legacy validation and new analysis together; it refuses
+to overwrite an existing histogram ROOT file. The redraw macro requires
+the z-first study version marker and reads only that file. Old v2 histograms
+require the historical plotting code/backup. Repeated redrawing does not
+read the original QA trees or modify their contents.
+
+### Outputs
+
+- validation_summary.txt: original v2 validation (includes legacy C fields).
+- selection_summary.txt: new counts, agreement, ties, symmetric
+  distance-only/full acceptance, reference/multi sample counts.
+- vertex_selection_histograms.root: unnormalized histograms, shape_metrics
+  tree, scan histograms, zfirst_study_version marker, pre-cut |dz| versus
+  occupancy correlations for reference/A/B.
+- shape_comparison.csv: chi2, NDF, chi2/NDF, p-value, ROOT igood, valid flag,
+  pooled-bin count, total variation, counts, means/RMS and flow bins.
+- delta_z_scan.csv: exact inclusive threshold counts and efficiencies
+  relative to nonempty winners (ref, all A/B, multi A/B).
+- histogram_coverage.csv: entries outside original histogram axes.
+
+01 multiplicities before/after tracking z cut; 02/03 A/B all/multi;
+04 agreement and distance acceptance; 05 full acceptance; 06 normalized
+reference/A/B before distance cut; 07 independently accepted at 6 cm;
+07b commonly accepted at 6 cm; 08 chi2/NDF and TV comparisons; 09 distance
+acceptance scan. The four shape observables are z, signed dz, absolute dz
+and raw selected vertex track multiplicity, with ratios to the reference.
+Reference solid black, A dashed red, B dashed blue. The 2D color scales
+are logarithmic; displays are zoomed without changing stored bins.
+Scan thresholds are 0,2,3,4,5,6,8,10,15,20 cm; shape histograms and metrics
+for independent/common samples at all tested thresholds are saved.
+
+### Statistical conventions
+
+Normalize drawing copies to all entries including flow bins, not only
+the visible axis range. Ratio errors use marginal binomial errors and
+disjoint reference/multi samples; reference-zero bins are omitted.
+These approximate errors are not confidence intervals in sparse bins.
+Chi2 uses original unweighted counts with flow bins included and common
+adjacent-bin pooling across reference/A/B requiring expected counts >=5
+for both pairwise tests. If fewer than two usable pooled bins or the ROOT
+test is invalid, chi2/NDF is -1 (undefined), not zero; valid=0. ROOT igood
+warnings are retained independently. TV uses original binning including
+flow bins. Mean/RMS include flow entries. Methods share multi-event
+populations, observables are correlated, and the single-vertex sample
+is not truth: metrics are descriptive, not proof of vertex correctness.
+Do not sum the four chi2 values or treat differences as independent
+significance.
+
+## Historical v2 input production documentation
+
+The following records the original v2 behavior, not the current offline
+ranking or plot output. Reproduce the old plots using commit
+507629b4fa5597071eb24c9494ccc16ba17b8a5c in a separate checkout.
+
 ## Objective and baseline
 
 Compare the highest raw track occupancy and closest-to-MBD choices on the

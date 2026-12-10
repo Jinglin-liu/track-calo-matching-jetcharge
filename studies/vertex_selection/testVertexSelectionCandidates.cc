@@ -1,4 +1,5 @@
 #include "../../module/VertexSelectionQACandidates.h"
+#include "VertexSelectionStudy.h"
 #include <cassert>
 #include <limits>
 
@@ -40,4 +41,29 @@ int main()
   assert(c.closest == 0);
   c = choose({{1., 1}}, 10.01);
   assert(c.highest == -1 && c.closest == -1);
+
+  // Offline z-first ranking (the v2 production tests above remain unchanged).
+  using VertexSelectionStudy::passesDistance;
+  auto z = VertexSelectionStudy::choose({11., 5.}, {10, 2}, 10.);
+  assert(z.eligible == 1 && z.highest == 1 && z.closest == 1);
+  z = VertexSelectionStudy::choose({10.1, -10.1}, {4, 5}, 0.);
+  assert(z.eligible == 0 && z.highest == -1 && z.closest == -1);
+  z = VertexSelectionStudy::choose({-10., 4., 10.}, {100, 4, 10}, 10.);
+  assert(z.eligible == 3 && z.highest == 0 && z.closest == 2 && z.within6 == 2);
+  assert(!passesDistance(-20., 6.) && passesDistance(-20., 20.));
+  assert(passesDistance(-6., 6.) && !passesDistance(6.001, 6.));
+  assert(!passesDistance(0., -1.) && !passesDistance(std::numeric_limits<double>::quiet_NaN(), 6.));
+  z = VertexSelectionStudy::choose({2., -2., -2., 15.}, {3, 3, 3, 30}, 0.);
+  assert(z.highest == 1 && z.closest == 1 && z.highestTies == 3 && z.closestTies == 3);
+  z = VertexSelectionStudy::choose({0., 1.}, {0, 5}, 0.);
+  assert(z.highest == 1 && z.closest == 0); // nonempty veto is after ranking
+  z = VertexSelectionStudy::choose({std::numeric_limits<double>::quiet_NaN(), 1.}, {100, 2}, 0.);
+  assert(z.eligible == 1 && z.highest == 1);
+  z = VertexSelectionStudy::choose({1.}, {1}, 10.01);
+  assert(z.eligible == 0);
+  auto groups = VertexSelectionStudy::pool({1, 9, 20, 1}, {0, 10, 20, 1}, {2, 8, 20, 1});
+  assert(groups.size() == 2 && groups[0].ref == 10 && groups[1].ref == 21);
+  assert(groups[0].a == 10 && groups[1].b == 21);
+  assert(VertexSelectionStudy::pool({1, 0}, {0, 1}, {1, 0}).empty());
+  assert(VertexSelectionStudy::pool({10, 10}, {0, 0}, {10, 10}).empty());
 }

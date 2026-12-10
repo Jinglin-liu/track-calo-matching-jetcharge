@@ -1,232 +1,484 @@
 #include "VertexSelectionQAReader.h"
-
-#include <TCanvas.h>
+#include "VertexSelectionStudy.h"
 #include <TFile.h>
 #include <TH1D.h>
 #include <TH2D.h>
-#include <TLegend.h>
-#include <TLine.h>
-#include <TStyle.h>
+#include <TParameter.h>
 #include <TSystem.h>
-
-#include <algorithm>
+#include <TTree.h>
+#include <array>
 #include <fstream>
+#include <iomanip>
+#include <map>
+#include <memory>
+#include <numeric>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
-  // Both methods use identical event denominators. Plot separately for all
-  // eligible events and the more informative multi-vertex subset.
-  struct ChoicePlots
+  using VertexQAStudy::Row;
+  using VertexSelectionStudy::passesDistance;
+  constexpr std::array<const char*, 4> obs{"z", "dz", "absdz", "ntracks"};
+  constexpr std::array<const char*, 4> axis{"z_{trk} [cm]", "#Deltaz [cm]",
+                                          "|#Deltaz| [cm]", "Raw vertex tracks"};
+  constexpr std::array<double, 10> limits{0., 2., 3., 4., 5., 6., 8., 10., 15., 20.};
+  constexpr std::size_t at6 = 5;
+  constexpr std::array<const char*, 3> samples{"ref", "a", "b"};
+  constexpr std::array<const char*, 5> scanNames{"ref", "all_a", "all_b", "multi_a", "multi_b"};
+
+  struct Book
   {
-    TH1D highZ, closeZ, highDz, closeDz, highAbs, closeAbs, highN, closeN;
-    TH2D compareDz, compareN;
-    explicit ChoicePlots(const std::string& suffix)
-      : highZ(("high_z_" + suffix).c_str(), ";z_{trk} [cm];Events", 200, -50, 50),
-        closeZ(("close_z_" + suffix).c_str(), ";z_{trk} [cm];Events", 200, -50, 50),
-        highDz(("high_dz_" + suffix).c_str(), ";z_{trk}-z_{MBD} [cm];Events", 240, -60, 60),
-        closeDz(("close_dz_" + suffix).c_str(), ";z_{trk}-z_{MBD} [cm];Events", 240, -60, 60),
-        highAbs(("high_absdz_" + suffix).c_str(), ";|z_{trk}-z_{MBD}| [cm];Events", 120, 0, 60),
-        closeAbs(("close_absdz_" + suffix).c_str(), ";|z_{trk}-z_{MBD}| [cm];Events", 120, 0, 60),
-        highN(("high_ntracks_" + suffix).c_str(), ";Raw vertex tracks;Events", 201, -.5, 200.5),
-        closeN(("close_ntracks_" + suffix).c_str(), ";Raw vertex tracks;Events", 201, -.5, 200.5),
-        compareDz(("compare_dz_" + suffix).c_str(), ";Closest |#Deltaz| [cm];Busiest |#Deltaz| [cm]", 120, 0, 60, 120, 0, 60),
-        compareN(("compare_n_" + suffix).c_str(), ";Closest tracks;Busiest tracks", 201, -.5, 200.5, 201, -.5, 200.5)
+    std::map<std::string, std::unique_ptr<TH1>> hist;
+    TH1D& h(const std::string& name, const std::string& title,
+            int bins, double lo, double hi)
     {
+      auto p = std::make_unique<TH1D>(name.c_str(), title.c_str(), bins, lo, hi);
+      auto* ptr = p.get();
+      if (!hist.emplace(name, std::move(p)).second) throw std::runtime_error(name);
+      return *ptr;
     }
-
-    void fill(VertexQAStudy::Row& r, bool near = false)
+    TH2D& h2(const std::string& name, const std::string& title,
+             int nx, double xl, double xh, int ny, double yl, double yh)
     {
-      const int h = near ? *r.busiest_near_mbd_index : *r.highest_occupancy_index;
-      const int c = *r.closest_mbd_index;
-      highZ.Fill((*r.vertex_z)[h]); closeZ.Fill((*r.vertex_z)[c]);
-      highDz.Fill((*r.vertex_delta_z)[h]); closeDz.Fill((*r.vertex_delta_z)[c]);
-      highAbs.Fill((*r.vertex_abs_delta_z)[h]); closeAbs.Fill((*r.vertex_abs_delta_z)[c]);
-      highN.Fill((*r.vertex_ntracks)[h]); closeN.Fill((*r.vertex_ntracks)[c]);
-      compareDz.Fill((*r.vertex_abs_delta_z)[c], (*r.vertex_abs_delta_z)[h]);
-      compareN.Fill((*r.vertex_ntracks)[c], (*r.vertex_ntracks)[h]);
+      auto p = std::make_unique<TH2D>(name.c_str(), title.c_str(), nx, xl, xh, ny, yl, yh);
+      auto* ptr = p.get();
+      if (!hist.emplace(name, std::move(p)).second) throw std::runtime_error(name);
+      return *ptr;
     }
-
-    void write()
+    TH1D& observable(const std::string& name, std::size_t i)
     {
-      highZ.Write(); closeZ.Write(); highDz.Write(); closeDz.Write();
-      highAbs.Write(); closeAbs.Write(); highN.Write(); closeN.Write();
-      compareDz.Write(); compareN.Write();
+      const std::string title = std::string(";") + axis[i] + ";Events";
+      switch (i)
+      {
+        case 0: return h(name, title, 200, -50, 50);
+        case 1: return h(name, title, 240, -60, 60);
+        case 2: return h(name, title, 120, 0, 60);
+        default: return h(name, title, 201, -.5, 200.5);
+      }
     }
   };
 
-  void overlay(TH1D& high, TH1D& close, bool signedDz = false, bool absDz = false,
-               const char* highLabel = "Highest occupancy", bool zCut = false)
+  using Values = std::array<double, 4>;
+  Values values(Row& r, int i)
   {
-    high.SetLineColor(kRed + 1); high.SetLineWidth(2);
-    close.SetLineColor(kBlue + 1); close.SetLineWidth(2);
-    // Keep the red curve visible when the two histograms overlap.
-    close.SetLineStyle(2);
-    high.SetMaximum(1.25 * std::max({1., high.GetMaximum(), close.GetMaximum()}));
-    high.Draw("HIST"); close.Draw("HIST SAME");
-    TLegend legend(.53, .72, .89, .88);
-    legend.SetBorderSize(0);
-    legend.AddEntry(&high, highLabel, "l");
-    legend.AddEntry(&close, "Closest to MBD", "l");
-    legend.DrawClone();
-    if (zCut || signedDz || absDz)
+    return {(*r.vertex_z)[i], (*r.vertex_delta_z)[i],
+            (*r.vertex_abs_delta_z)[i], static_cast<double>((*r.vertex_ntracks)[i])};
+  }
+
+  using Hists = std::array<TH1D*, 4>;
+  Hists bookObservables(Book& b, const std::string& prefix, const std::string& suffix = "")
+  {
+    Hists h{};
+    for (std::size_t i = 0; i < obs.size(); ++i)
+      h[i] = &b.observable(prefix + obs[i] + suffix, i);
+    return h;
+  }
+  void fill(const Hists& h, const Values& x)
+  {
+    for (std::size_t i = 0; i < h.size(); ++i) h[i]->Fill(x[i]);
+  }
+
+  struct ChoicePlots
+  {
+    Hists a, b;
+    TH2D& dz;
+    TH2D& n;
+    ChoicePlots(Book& book, const std::string& s)
+      : a(bookObservables(book, "high_", "_" + s)),
+        b(bookObservables(book, "close_", "_" + s)),
+        dz(book.h2("compare_dz_" + s, ";Closest |#Deltaz| [cm];Busiest |#Deltaz| [cm]",
+                   120, 0, 60, 120, 0, 60)),
+        n(book.h2("compare_n_" + s, ";Closest tracks;Busiest tracks",
+                  201, -.5, 200.5, 201, -.5, 200.5)) {}
+    void add(const Values& x, const Values& y)
     {
-      TLine cut;
-      cut.SetLineStyle(2);
-      const double limit = zCut ? 10. : 6.;
-      cut.DrawLine(limit, 0., limit, high.GetMaximum());
-      if (zCut || signedDz) cut.DrawLine(-limit, 0., -limit, high.GetMaximum());
+      fill(a, x); fill(b, y); dz.Fill(y[2], x[2]); n.Fill(y[3], x[3]);
+    }
+  };
+
+  struct Shapes
+  {
+    std::string key;
+    std::array<Hists, 3> h;
+    Shapes(Book& book, std::string s) : key(std::move(s))
+    {
+      for (std::size_t j = 0; j < samples.size(); ++j)
+        h[j] = bookObservables(book, "shape_" + key + "_" + samples[j] + "_");
+    }
+    void add(int sample, const Values& x) { fill(h[sample], x); }
+  };
+  void label(TH1D& h, std::initializer_list<const char*> labels)
+  {
+    int i = 1;
+    for (const auto* s : labels) h.GetXaxis()->SetBinLabel(i++, s);
+  }
+  std::string cutKey(const char* mode, double d)
+  {
+    return std::string(mode) + "_" + std::to_string(static_cast<int>(d));
+  }
+
+  struct Counts
+  {
+    long long eligible = 0, multi = 0, single = 0, none = 0;
+    long long agree = 0, agreeMulti = 0, occTie = 0, dzTie = 0;
+    long long noOccTieMulti = 0, agreeNoOccTieMulti = 0, closestMaxMulti = 0;
+    long long zeroA = 0, zeroB = 0, both6 = 0, onlyA6 = 0, onlyB6 = 0, neither6 = 0;
+    long long bothFull = 0, onlyAFull = 0, onlyBFull = 0, neitherFull = 0;
+  };
+  struct Scan
+  {
+    // ref (single), A/B all, A/B multi. Denominators: nonempty winners.
+    std::array<long long, 5> before{};
+    std::array<std::array<long long, 5>, limits.size()> after{};
+    void add(int sample, double dz)
+    {
+      ++before[sample];
+      for (std::size_t k = 0; k < limits.size(); ++k)
+        if (passesDistance(dz, limits[k])) ++after[k][sample];
+    }
+  };
+
+  VertexSelectionStudy::Counts bins(const TH1D& h)
+  {
+    VertexSelectionStudy::Counts v;
+    for (int i = 0; i <= h.GetNbinsX() + 1; ++i) v.push_back(h.GetBinContent(i));
+    return v;
+  }
+  double total(const VertexSelectionStudy::Counts& v)
+  {
+    return std::accumulate(v.begin(), v.end(), 0.);
+  }
+
+  struct Metric
+  {
+    std::string sampleSet, observable, method;
+    double threshold = -1., chi2 = -1., reduced = -1., p = -1., tv = -1.;
+    double nRef = 0., nSelected = 0., meanRef = 0., meanSelected = 0.;
+    double rmsRef = 0., rmsSelected = 0., underRef = 0., overRef = 0.;
+    double underSelected = 0., overSelected = 0.;
+    int ndf = 0, igood = -1, valid = 0, pooledBins = 0;
+  };
+  void writeMetrics(const Shapes& s, double threshold, Metric& m, TTree& tree,
+                    std::ostream& csv, TH1D& chi, TH1D& tv)
+  {
+    for (std::size_t i = 0; i < obs.size(); ++i)
+    {
+      const auto ref = bins(*s.h[0][i]), a = bins(*s.h[1][i]), b = bins(*s.h[2][i]);
+      const auto groups = VertexSelectionStudy::pool(ref, a, b);
+      for (int j = 1; j <= 2; ++j)
+      {
+        m = {};
+        m.sampleSet = s.key; m.observable = obs[i]; m.method = j == 1 ? "A" : "B";
+        m.threshold = threshold;
+        const auto& selected = j == 1 ? a : b;
+        const auto& hr = *s.h[0][i]; const auto& hs = *s.h[j][i];
+        m.nRef = total(ref); m.nSelected = total(selected);
+        m.meanRef = hr.GetMean(); m.meanSelected = hs.GetMean();
+        m.rmsRef = hr.GetRMS(); m.rmsSelected = hs.GetRMS();
+        m.underRef = ref.front(); m.overRef = ref.back();
+        m.underSelected = selected.front(); m.overSelected = selected.back();
+        m.pooledBins = static_cast<int>(groups.size());
+        if (m.nRef > 0. && m.nSelected > 0.)
+        {
+          m.tv = 0.;
+          for (std::size_t k = 0; k < ref.size(); ++k)
+            m.tv += .5 * std::abs(ref[k] / m.nRef - selected[k] / m.nSelected);
+        }
+        if (groups.size() >= 2)
+        {
+          TH1D r("pooled_ref", "", m.pooledBins, 0, m.pooledBins);
+          TH1D v("pooled_selected", "", m.pooledBins, 0, m.pooledBins);
+          for (int k = 0; k < m.pooledBins; ++k)
+          {
+            r.SetBinContent(k + 1, groups[k].ref);
+            v.SetBinContent(k + 1, j == 1 ? groups[k].a : groups[k].b);
+          }
+          r.SetEntries(m.nRef); v.SetEntries(m.nSelected);
+          m.p = r.Chi2TestX(&v, m.chi2, m.ndf, m.igood, "UU");
+          // igood is a ROOT observed-count warning; pooling checks expected
+          // counts independently. Preserve the warning instead of hiding it.
+          if (m.ndf > 0 && std::isfinite(m.chi2) && m.chi2 >= 0. &&
+              std::isfinite(m.p) && m.p >= 0. && m.p <= 1.)
+          {
+            m.reduced = m.chi2 / m.ndf;
+            m.valid = 1;
+          }
+        }
+        tree.Fill();
+        csv << m.sampleSet << ',' << m.threshold << ',' << m.observable << ',' << m.method
+            << ',' << m.nRef << ',' << m.nSelected << ',' << m.chi2 << ',' << m.ndf
+            << ',' << m.reduced << ',' << m.p << ',' << m.igood << ',' << m.valid
+            << ',' << m.pooledBins << ',' << m.tv << ',' << m.meanRef << ',' << m.meanSelected
+            << ',' << m.rmsRef << ',' << m.rmsSelected << ',' << m.underRef << ',' << m.overRef
+            << ',' << m.underSelected << ',' << m.overSelected << '\n';
+        const int bin = static_cast<int>(2 * i) + j;
+        const std::string name = std::string(obs[i]) + " " + m.method;
+        chi.GetXaxis()->SetBinLabel(bin, name.c_str());
+        tv.GetXaxis()->SetBinLabel(bin, name.c_str());
+        chi.SetBinContent(bin, m.reduced); tv.SetBinContent(bin, m.tv);
+      }
     }
   }
 
-  void drawChoices(ChoicePlots& p, const std::string& path,
-                   const char* highLabel = "Highest occupancy")
+  void fraction(std::ostream& out, const char* name, long long n, long long d)
   {
-    TCanvas c("choice_canvas", "Vertex choice", 1500, 1000);
-    c.Divide(3, 2);
-    c.cd(1); overlay(p.highZ, p.closeZ, false, false, highLabel, true);
-    c.cd(2); overlay(p.highDz, p.closeDz, true, false, highLabel);
-    c.cd(3); overlay(p.highAbs, p.closeAbs, false, true, highLabel);
-    c.cd(4); overlay(p.highN, p.closeN, false, false, highLabel);
-    p.compareDz.GetYaxis()->SetTitle((std::string(highLabel) + " |#Deltaz| [cm]").c_str());
-    p.compareN.GetYaxis()->SetTitle((std::string(highLabel) + " tracks").c_str());
-    c.cd(5); p.compareDz.Draw("COLZ");
-    c.cd(6); p.compareN.Draw("COLZ");
-    c.SaveAs(path.c_str());
+    out << name << ": " << n << '/' << d;
+    if (d) out << " (" << 100. * n / d << "%)";
+    else out << " (undefined)";
+    out << '\n';
   }
 }
 
-void plotVertexSelectionQA(const char* input, const char* outDir = "plots")
+// Histogram production only. Use redrawVertexSelectionQA.C for visualization.
+void plotVertexSelectionQA(const char* input, const char* outDir = "plots_zfirst")
 {
-  gStyle->SetOptStat(0);
-  // Keep histogram ownership separate from input files opened by TChain.
-  TH1::AddDirectory(false);
-  const std::string dir = outDir;
-  gSystem->mkdir(dir.c_str(), true);
+  try
+  {
+    TH1::AddDirectory(false);
+    TH1::StatOverflows(true);
+    const std::string dir = outDir;
+    gSystem->mkdir(dir.c_str(), true);
+    const std::string outputName = dir + "/vertex_selection_histograms.root";
+    if (!gSystem->AccessPathName(outputName.c_str()))
+      throw std::runtime_error("Histogram output exists; use a new directory: " + dir);
 
-  TH1D mbdZ("mbd_z", "First finite crossing-0 MBD;z [cm];Events", 200, -50, 50);
-  TH1D finiteMbd("finite_mbd", ";Finite MBD vertices;Events", 11, -.5, 10.5);
-  TH1D eligible("eligible", "MBD accepted;Finite crossing-0 tracking vertices;Events", 21, -.5, 20.5);
-  TH1D within6("within6", "MBD accepted;Crossing-0 vertices within 6 cm;Events", 21, -.5, 20.5);
-  TH1D category("category", "MBD accepted;;Events", 4, -.5, 3.5);
-  category.GetXaxis()->SetBinLabel(1, "0 vertices");
-  category.GetXaxis()->SetBinLabel(2, "1 vertex");
-  category.GetXaxis()->SetBinLabel(3, "#geq2, same");
-  category.GetXaxis()->SetBinLabel(4, "#geq2, different");
-  TH1D acceptance("acceptance", "Distance only, #geq1 candidate;;Events", 4, -.5, 3.5);
-  TH1D acceptanceMulti("acceptance_multi", "Distance only, #geq2 candidates;;Events", 4, -.5, 3.5);
-  for (auto* h : {&acceptance, &acceptanceMulti})
-  {
-    h->GetXaxis()->SetBinLabel(1, "Neither");
-    h->GetXaxis()->SetBinLabel(2, "Closest only");
-    h->GetXaxis()->SetBinLabel(3, "Busiest only");
-    h->GetXaxis()->SetBinLabel(4, "Both");
-  }
-  TH1D ties("ties", "MBD accepted, #geq1 candidate;;Events", 2, -.5, 1.5);
-  ties.GetXaxis()->SetBinLabel(1, "Occupancy tie");
-  ties.GetXaxis()->SetBinLabel(2, "Distance tie");
-  TH1D fullAcceptance("full_acceptance", "Full vertex acceptance, #geq1 candidate;;Events", 3, -.5, 2.5);
-  TH1D fullAcceptanceMulti("full_acceptance_multi", "Full vertex acceptance, #geq2 candidates;;Events", 3, -.5, 2.5);
-  for (auto* h : {&fullAcceptance, &fullAcceptanceMulti})
-  {
-    h->GetXaxis()->SetBinLabel(1, "A: busiest");
-    h->GetXaxis()->SetBinLabel(2, "B: closest");
-    h->GetXaxis()->SetBinLabel(3, "C: busiest near MBD");
-  }
-  ChoicePlots all("all"), multi("multi"), nearAll("near_all"), nearMulti("near_multi");
+    Book book;
+    auto& mbdZ = book.h("mbd_z", "First finite crossing-0 MBD;z [cm];Events", 200, -50, 50);
+    auto& finiteMbd = book.h("finite_mbd", ";Finite MBD vertices;Events", 11, -.5, 10.5);
+    auto& beforeZ = book.h("before_z", "MBD accepted;Finite crossing-0 vertices before z cut;Events", 21, -.5, 20.5);
+    auto& eligible = book.h("eligible", "MBD accepted;Crossing-0 vertices with |z| #leq 10 cm;Events", 21, -.5, 20.5);
+    auto& within6 = book.h("within6", "MBD accepted;Eligible vertices within 6 cm;Events", 21, -.5, 20.5);
+    auto& compareCount = book.h2("compare_counts", ";Before z cut;After z cut", 21, -.5, 20.5, 21, -.5, 20.5);
+    auto& category = book.h("category", "MBD accepted;;Events", 4, -.5, 3.5);
+    label(category, {"0 vertices", "1 vertex", "#geq2, same", "#geq2, different"});
+    auto& acceptance = book.h("acceptance", "Distance only, #geq1 candidate;;Events", 4, -.5, 3.5);
+    auto& acceptanceMulti = book.h("acceptance_multi", "Distance only, #geq2 candidates;;Events", 4, -.5, 3.5);
+    for (auto* h : {&acceptance, &acceptanceMulti})
+      label(*h, {"Neither", "Closest only", "Busiest only", "Both"});
+    auto& ties = book.h("ties", "MBD accepted, #geq1 candidate;;Events", 2, -.5, 1.5);
+    label(ties, {"Occupancy tie", "Distance tie"});
+    auto& full = book.h("full_acceptance", "All eligible events;;Events", 4, -.5, 3.5);
+    auto& fullMulti = book.h("full_acceptance_multi", "Multi-vertex events;;Events", 4, -.5, 3.5);
+    for (auto* h : {&full, &fullMulti})
+      label(*h, {"A: no #Deltaz cut", "B: no #Deltaz cut", "A: #leq6 cm", "B: #leq6 cm"});
+    ChoicePlots all(book, "all"), multi(book, "multi");
 
-  const auto summary = VertexQAStudy::read(input, [&](VertexQAStudy::Row& r)
-  {
-    finiteMbd.Fill(*r.n_finite_mbd_vertices);
-    if (*r.has_valid_mbd) mbdZ.Fill(*r.mbd_z);
-    if (!*r.mbd_z_pass) return;
-    const int n = *r.n_eligible_vertices;
-    eligible.Fill(n);
-    within6.Fill(*r.n_vertices_within_6cm);
-    category.Fill(n < 2 ? n : (*r.same_vertex ? 2 : 3));
-    if (n == 0) return;
-    const int outcome = 2 * *r.highest_occupancy_pass_6cm + *r.closest_mbd_pass_6cm;
-    acceptance.Fill(outcome);
-    if (*r.n_highest_ties > 1) ties.Fill(0);
-    if (*r.n_closest_ties > 1) ties.Fill(1);
-    const int pass[] = {*r.highest_occupancy_accept, *r.closest_mbd_accept,
-                        *r.busiest_near_mbd_accept};
-    for (int i = 0; i < 3; ++i)
-      if (pass[i] == 1)
-      {
-        fullAcceptance.Fill(i);
-        if (n >= 2) fullAcceptanceMulti.Fill(i);
-      }
-    all.fill(r);
-    nearAll.fill(r, true);
-    if (n >= 2)
+    Shapes pre(book, "pre"), independentPre(book, "independent_pre");
+    std::vector<Shapes> independent, common;
+    for (double d : limits)
     {
-      acceptanceMulti.Fill(outcome);
-      multi.fill(r);
-      nearMulti.fill(r, true);
+      independent.emplace_back(book, cutKey("independent", d));
+      common.emplace_back(book, cutKey("common", d));
     }
-  });
+    std::array<TH2D*, 3> correlations{};
+    for (std::size_t j = 0; j < samples.size(); ++j)
+      correlations[j] = &book.h2(std::string("shape_corr_") + samples[j],
+          ";|#Deltaz| [cm];Raw vertex tracks", 120, 0, 60, 201, -.5, 200.5);
 
-  summary.print(std::cout);
-  std::ofstream report(dir + "/validation_summary.txt");
-  if (!report)
-  {
-    std::cerr << "Could not write summary\n";
-    gSystem->Exit(1);
-    return;
-  }
-  summary.print(report);
-  // Numeric statistics include every event, even outside the plot axes.
-  for (auto* group : {&all, &multi, &nearAll, &nearMulti})
-  {
-    for (auto* h : {&group->highZ, &group->closeZ, &group->highDz, &group->closeDz,
-                    &group->highAbs, &group->closeAbs, &group->highN, &group->closeN})
-      report << h->GetName() << " under/overflow: " << h->GetBinContent(0)
-             << '/' << h->GetBinContent(h->GetNbinsX() + 1) << '\n';
-    for (auto* h : {&group->compareDz, &group->compareN})
-      report << h->GetName() << " outside displayed axes: "
-             << h->GetEntries() - h->Integral() << '\n';
-  }
-  report.close();
-  // Do not produce apparently valid distributions from a corrupt input chain.
-  if (!summary.ok())
-  {
-    gSystem->Exit(1);
-    return;
-  }
+    Counts c;
+    Scan scan;
+    const auto legacy = VertexQAStudy::read(input, [&](Row& r)
+    {
+      finiteMbd.Fill(*r.n_finite_mbd_vertices);
+      if (*r.has_valid_mbd) mbdZ.Fill(*r.mbd_z);
+      if (!*r.mbd_z_pass) return;
+      const auto choice = VertexSelectionStudy::choose(*r.vertex_z, *r.vertex_ntracks, *r.mbd_z);
+      const int n = choice.eligible;
+      beforeZ.Fill(*r.n_eligible_vertices); eligible.Fill(n); within6.Fill(choice.within6);
+      compareCount.Fill(*r.n_eligible_vertices, n);
+      const bool same = choice.highest == choice.closest;
+      category.Fill(n < 2 ? n : (same ? 2 : 3));
+      if (!n) { ++c.none; return; }
+      ++c.eligible;
+      if (n == 1) ++c.single;
+      else ++c.multi;
+      c.agree += same; c.agreeMulti += n >= 2 && same;
+      c.occTie += choice.highestTies > 1; c.dzTie += choice.closestTies > 1;
+      if (choice.highestTies > 1) ties.Fill(0);
+      if (choice.closestTies > 1) ties.Fill(1);
+      const auto a = values(r, choice.highest), b = values(r, choice.closest);
+      if (std::abs(a[0]) > 10. || std::abs(b[0]) > 10. ||
+          a[2] > 20. || b[2] > 20. || a[3] < b[3] || a[2] < b[2])
+        throw std::runtime_error("z-first ranking invariant");
+      if (n >= 2)
+      {
+        c.noOccTieMulti += choice.highestTies == 1;
+        c.agreeNoOccTieMulti += choice.highestTies == 1 && same;
+        c.closestMaxMulti += a[3] == b[3];
+      }
+      const bool a6 = passesDistance(a[2], 6.), b6 = passesDistance(b[2], 6.);
+      const bool an = a[3] > 0., bn = b[3] > 0.;
+      const bool af = an && a6, bf = bn && b6;
+      c.both6 += a6 && b6; c.onlyA6 += a6 && !b6;
+      c.onlyB6 += !a6 && b6; c.neither6 += !a6 && !b6;
+      c.bothFull += af && bf; c.onlyAFull += af && !bf;
+      c.onlyBFull += !af && bf; c.neitherFull += !af && !bf;
+      c.zeroA += !an; c.zeroB += !bn;
+      const int outcome = 2 * a6 + b6;
+      acceptance.Fill(outcome);
+      if (n >= 2) acceptanceMulti.Fill(outcome);
+      const bool passes[]{an, bn, af, bf};
+      for (int j = 0; j < 4; ++j)
+        if (passes[j]) { full.Fill(j); if (n >= 2) fullMulti.Fill(j); }
 
-  TCanvas c("vertex_overview", "Vertex QA overview", 1200, 900);
-  c.Divide(2, 2);
-  c.cd(1); mbdZ.Draw("HIST");
-  c.cd(2); finiteMbd.Draw("HIST");
-  c.cd(3); eligible.Draw("HIST");
-  c.cd(4); within6.Draw("HIST");
-  c.SaveAs((dir + "/01_vertex_multiplicities.png").c_str());
-  drawChoices(all, dir + "/02_choices_all.png");
-  drawChoices(multi, dir + "/03_choices_multi.png");
-  c.cd(1); category.Draw("HIST TEXT0");
-  c.cd(2); acceptance.Draw("HIST TEXT0");
-  c.cd(3); acceptanceMulti.Draw("HIST TEXT0");
-  c.cd(4); ties.Draw("HIST TEXT0");
-  c.SaveAs((dir + "/04_agreement_acceptance.png").c_str());
-  TCanvas full("full_vertex_acceptance", "Full vertex acceptance", 1200, 500);
-  full.Divide(2, 1);
-  full.cd(1); fullAcceptance.Draw("HIST TEXT0");
-  full.cd(2); fullAcceptanceMulti.Draw("HIST TEXT0");
-  full.SaveAs((dir + "/05_full_acceptance.png").c_str());
-  drawChoices(nearAll, dir + "/06_busiest_near_mbd_all.png", "Busiest near MBD");
-  drawChoices(nearMulti, dir + "/07_busiest_near_mbd_multi.png", "Busiest near MBD");
+      all.add(a, b);
+      if (an) scan.add(1, a[2]);
+      if (bn) scan.add(2, b[2]);
+      if (n == 1)
+      {
+        if (!an) return;
+        pre.add(0, a); independentPre.add(0, a);
+        correlations[0]->Fill(a[2], a[3]); scan.add(0, a[2]);
+        for (std::size_t k = 0; k < limits.size(); ++k)
+          if (passesDistance(a[2], limits[k]))
+          {
+            independent[k].add(0, a); common[k].add(0, a);
+          }
+        return;
+      }
+      multi.add(a, b);
+      if (an) { independentPre.add(1, a); scan.add(3, a[2]); }
+      if (bn) { independentPre.add(2, b); scan.add(4, b[2]); }
+      if (an && bn)
+      {
+        pre.add(1, a); pre.add(2, b);
+        correlations[1]->Fill(a[2], a[3]); correlations[2]->Fill(b[2], b[3]);
+      }
+      for (std::size_t k = 0; k < limits.size(); ++k)
+      {
+        const bool ap = an && passesDistance(a[2], limits[k]);
+        const bool bp = bn && passesDistance(b[2], limits[k]);
+        if (ap) independent[k].add(1, a);
+        if (bp) independent[k].add(2, b);
+        if (ap && bp) { common[k].add(1, a); common[k].add(2, b); }
+      }
+    });
 
-  TFile output((dir + "/vertex_selection_histograms.root").c_str(), "RECREATE");
-  if (output.IsZombie())
-  {
-    std::cerr << "Could not write histogram file\n";
-    gSystem->Exit(1);
-    return;
+    std::ofstream validation(dir + "/validation_summary.txt");
+    if (!validation) throw std::runtime_error("Cannot write validation summary");
+    legacy.print(std::cout); legacy.print(validation);
+    validation.close();
+    if (!legacy.ok()) throw std::runtime_error("Legacy v2 validation failed");
+    if (c.none + c.single + c.multi != legacy.mbdAccepted ||
+        c.single + c.multi != c.eligible || c.onlyA6 != 0 ||
+        c.both6 + c.onlyB6 + c.neither6 != c.eligible ||
+        scan.after.back() != scan.before ||
+        pre.h[1][0]->GetEntries() != pre.h[2][0]->GetEntries())
+      throw std::runtime_error("Derived study count invariant failed");
+
+    std::ofstream report(dir + "/selection_summary.txt");
+    if (!report) throw std::runtime_error("Cannot write selection summary");
+    report << std::setprecision(10)
+           << "Z-first A/B study, inclusive z <= 10 cm, diagnostic |dz| <= 6 cm\n"
+           << "Original QA files: " << legacy.files << "\nQA entries: " << legacy.entries
+           << "\nMBD accepted: " << legacy.mbdAccepted
+           << "\nBefore z cut, eligible events: " << legacy.eligible
+           << "\nBefore z cut, multi: " << legacy.multi << '\n';
+    fraction(report, "No eligible vertex", c.none, legacy.mbdAccepted);
+    fraction(report, "Single eligible vertex", c.single, legacy.mbdAccepted);
+    fraction(report, "Multi eligible vertices", c.multi, legacy.mbdAccepted);
+    fraction(report, "Multi fraction among eligible", c.multi, c.eligible);
+    fraction(report, "A/B agreement, all", c.agree, c.eligible);
+    fraction(report, "A/B agreement, multi", c.agreeMulti, c.multi);
+    fraction(report, "A/B agreement, multi without occupancy ties", c.agreeNoOccTieMulti, c.noOccTieMulti);
+    fraction(report, "Closest has maximum occupancy, multi", c.closestMaxMulti, c.multi);
+    fraction(report, "Occupancy ties", c.occTie, c.eligible);
+    fraction(report, "Distance ties", c.dzTie, c.eligible);
+    report << "Selected zero occupancy A/B: " << c.zeroA << '/' << c.zeroB
+           << "\nDistance only at 6 cm: both=" << c.both6 << " A only=" << c.onlyA6
+           << " B only=" << c.onlyB6 << " neither=" << c.neither6
+           << "\nFull acceptance at 6 cm: both=" << c.bothFull << " A only=" << c.onlyAFull
+           << " B only=" << c.onlyBFull << " neither=" << c.neitherFull << '\n';
+    for (int j = 0; j < 4; ++j)
+    {
+      const std::string name = full.GetXaxis()->GetBinLabel(j + 1);
+      fraction(report, (name + ", all").c_str(), full.GetBinContent(j + 1), c.eligible);
+      fraction(report, (name + ", multi").c_str(), fullMulti.GetBinContent(j + 1), c.multi);
+      fraction(report, (name + ", MBD accepted").c_str(), full.GetBinContent(j + 1), legacy.mbdAccepted);
+    }
+    report << "Primary shape counts ref/A/B: " << pre.h[0][0]->GetEntries() << '/'
+           << pre.h[1][0]->GetEntries() << '/' << pre.h[2][0]->GetEntries()
+           << "\n6 cm independent shape counts ref/A/B: "
+           << independent[at6].h[0][0]->GetEntries() << '/' << independent[at6].h[1][0]->GetEntries()
+           << '/' << independent[at6].h[2][0]->GetEntries()
+           << "\n6 cm common shape counts ref/A/B: "
+           << common[at6].h[0][0]->GetEntries() << '/' << common[at6].h[1][0]->GetEntries()
+           << '/' << common[at6].h[2][0]->GetEntries() << "\nStatus: PASS\n";
+    report.close();
+
+    std::ofstream csv(dir + "/shape_comparison.csv"), scanCsv(dir + "/delta_z_scan.csv");
+    std::ofstream coverage(dir + "/histogram_coverage.csv");
+    if (!csv || !scanCsv || !coverage) throw std::runtime_error("Cannot write CSV reports");
+    csv << std::setprecision(15)
+        << "sample_set,threshold_cm,observable,method,n_ref,n_selected,chi2,ndf,chi2_ndf,p_value,igood,valid,pooled_bins,tv,mean_ref,mean_selected,rms_ref,rms_selected,under_ref,over_ref,under_selected,over_selected\n";
+    scanCsv << std::setprecision(15) << "threshold_cm,sample,before,after,efficiency\n";
+    coverage << "histogram,entries,in_regular_bins,outside_regular_bins\n";
+
+    TFile output(outputName.c_str(), "CREATE");
+    if (output.IsZombie()) throw std::runtime_error("Cannot create " + outputName);
+    Metric m;
+    TTree metrics("shape_metrics", "Unweighted shape comparisons including flow bins");
+    metrics.SetDirectory(nullptr);
+#define M(field) metrics.Branch(#field, &m.field)
+    M(sampleSet); M(observable); M(method); M(threshold); M(chi2); M(ndf); M(reduced);
+    M(p); M(igood); M(valid); M(pooledBins); M(tv); M(nRef); M(nSelected); M(meanRef);
+    M(meanSelected); M(rmsRef); M(rmsSelected); M(underRef); M(overRef);
+    M(underSelected); M(overSelected);
+#undef M
+    auto summaryMetrics = [&](const Shapes& s, double d)
+    {
+      auto& chi = book.h("chi2_" + s.key, ";Observable / method;#chi^{2}/NDF", 8, -.5, 7.5);
+      auto& tv = book.h("tv_" + s.key, ";Observable / method;Total variation distance", 8, -.5, 7.5);
+      writeMetrics(s, d, m, metrics, csv, chi, tv);
+    };
+    summaryMetrics(pre, -1.);
+    summaryMetrics(independentPre, -1.);
+    for (std::size_t k = 0; k < limits.size(); ++k)
+    {
+      summaryMetrics(independent[k], limits[k]);
+      summaryMetrics(common[k], limits[k]);
+    }
+    if (metrics.Write() <= 0) throw std::runtime_error("Failed writing metrics");
+
+    for (std::size_t j = 0; j < scanNames.size(); ++j)
+    {
+      auto& h = book.h(std::string("scan_") + scanNames[j],
+          ";Maximum |#Deltaz| [cm] (tested thresholds);Efficiency", limits.size(), -.5, limits.size() - .5);
+      for (std::size_t k = 0; k < limits.size(); ++k)
+      {
+        h.GetXaxis()->SetBinLabel(k + 1, std::to_string(static_cast<int>(limits[k])).c_str());
+        const double eff = scan.before[j] ? double(scan.after[k][j]) / scan.before[j] : -1.;
+        h.SetBinContent(k + 1, eff);
+        scanCsv << limits[k] << ',' << scanNames[j] << ',' << scan.before[j] << ','
+                << scan.after[k][j] << ',' << eff << '\n';
+      }
+    }
+    for (const auto& [name, h] : book.hist)
+    {
+      const auto* h2 = dynamic_cast<const TH2D*>(h.get());
+      const double regular = h2 ? h2->Integral() : h->Integral();
+      if (name.rfind("chi2_", 0) != 0 && name.rfind("tv_", 0) != 0 && name.rfind("scan_", 0) != 0)
+        coverage << name << ',' << h->GetEntries() << ',' << regular << ','
+                 << h->GetEntries() - regular << '\n';
+      if (h->Write() <= 0) throw std::runtime_error("Failed writing " + name);
+    }
+    csv.close(); scanCsv.close(); coverage.close();
+    if (!csv || !scanCsv || !coverage || !report || !validation)
+      throw std::runtime_error("Report write error");
+    // Write completion marker last; redraw refuses incomplete/legacy files.
+    if (TParameter<int>("zfirst_study_version", 1).Write() <= 0)
+      throw std::runtime_error("Failed writing completion marker");
+    output.Close();
+    if (output.TestBit(TFile::kWriteError)) throw std::runtime_error("ROOT output write error");
+    std::cout << "Z-first study saved: " << outputName
+              << "\nRun redrawVertexSelectionQA.C to generate figures.\n";
   }
-  for (auto* h : {&mbdZ, &finiteMbd, &eligible, &within6, &category,
-                  &acceptance, &acceptanceMulti, &ties, &fullAcceptance, &fullAcceptanceMulti})
-    h->Write();
-  all.write(); multi.write(); nearAll.write(); nearMulti.write();
-  output.Close();
+  catch (const std::exception& e)
+  {
+    std::cerr << "plotVertexSelectionQA: " << e.what() << '\n';
+    gSystem->Exit(1);
+  }
 }
