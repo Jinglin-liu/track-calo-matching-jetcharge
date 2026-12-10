@@ -1,0 +1,7 @@
+/plots/
+/outputs/
+/validation_summary.txt
+/testVertexSelectionCandidates
+*.png
+*.pdf
+*.root
