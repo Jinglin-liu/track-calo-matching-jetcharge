@@ -2,6 +2,8 @@
 #define STUDIES_VERTEXSELECTIONQAREADER_H
 
 #include <TChain.h>
+#include <TFile.h>
+#include <TTree.h>
 #include <TTreeReader.h>
 #include <TTreeReaderValue.h>
 
@@ -9,6 +11,8 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <glob.h>
 #include <string>
 #include <vector>
 
@@ -239,13 +243,50 @@ namespace VertexQAStudy
   {
     Summary result;
     TChain chain("VertexSelectionQATree");
-    // nentries=0 checks that each matching file contains the requested tree.
-    result.files = chain.Add(input, 0);
-    result.expected = chain.GetEntries();
-    if (result.files <= 0 || result.expected <= 0)
+    // Expand local SDCC paths explicitly. TChain wildcard expansion alone
+    // may skip an unreadable or wrong-tree file without an obvious failure.
+    glob_t matches{};
+    if (glob(input, 0, nullptr, &matches) != 0)
+    {
+      globfree(&matches);
+      result.ioError = true;
+      std::cerr << "No matching QA files: " << input << '\n';
+      return result;
+    }
+    std::vector<std::string> files;
+    for (std::size_t i = 0; i < matches.gl_pathc; ++i)
+      files.emplace_back(matches.gl_pathv[i]);
+    globfree(&matches);
+
+    for (const auto& path : files)
+    {
+      std::unique_ptr<TFile> file(TFile::Open(path.c_str(), "READ"));
+      auto* tree = file && !file->IsZombie()
+          ? dynamic_cast<TTree*>(file->Get("VertexSelectionQATree")) : nullptr;
+      if (!tree)
+      {
+        std::cerr << "Missing/unreadable QA tree: " << path << '\n';
+        result.ioError = true;
+        return result;
+      }
+      ++result.files;
+      const auto entries = tree->GetEntries();
+      result.expected += entries;
+      file.reset();
+
+      // Empty trees are legitimate per-job outcomes, but need not be chained.
+      if (entries > 0 && chain.Add(path.c_str(), entries) != 1)
+      {
+        std::cerr << "Could not add QA file: " << path << '\n';
+        result.ioError = true;
+        return result;
+      }
+    }
+    if (result.files <= 0 || result.expected <= 0 ||
+        chain.GetEntries() != result.expected)
     {
       result.ioError = true;
-      std::cerr << "No QA entries for input: " << input << '\n';
+      std::cerr << "No QA entries or incomplete chain for input: " << input << '\n';
       return result;
     }
 

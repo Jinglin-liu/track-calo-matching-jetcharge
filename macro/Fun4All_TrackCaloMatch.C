@@ -541,14 +541,19 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
             // nominal vertex rejection. Avoid that expensive downstream work.
             if (!writeJetChargeTree && !enableTrackToCalo)
             {
-                se->skip(nSkip);
-                const int runStatus = se->run(nEvents);
+                const int skipStatus = se->skip(nSkip);
+                const int runStatus = skipStatus == 0 ? se->run(nEvents) : skipStatus;
                 const int endStatus = se->End();
+                std::cout << "VertexSelectionQA-only status: skip=" << skipStatus
+                          << " run=" << runStatus << " end=" << endStatus << std::endl;
                 se->PrintTimer();
                 std::cout << "CDB Files used:" << std::endl;
                 CDBInterface::instance()->Print();
                 delete se;
-                gSystem->Exit(runStatus < 0 || endStatus != 0 ? 1 : 0);
+                // A nonzero input/run status can also indicate exhaustion.
+                // For fixed-size QA jobs flag it rather than accepting a
+                // silently truncated sample; inspect worker logs and counts.
+                gSystem->Exit(skipStatus != 0 || runStatus != 0 || endStatus != 0 ? 1 : 0);
                 return;
             }
         }

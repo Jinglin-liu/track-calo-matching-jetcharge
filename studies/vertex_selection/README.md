@@ -70,14 +70,14 @@ One entry per event reaching QA, in
 | n_finite_mbd_vertices, n_crossing0_mbd_vertices | Finite MBD vertices, and finite crossing-0 subset |
 | has_valid_mbd | 1 exactly one finite MBD vertex (before z cut), else 0 |
 | mbd_z, mbd_crossing | Unique finite MBD z and crossing; NaN/-1 if unavailable |
-| mbd_z_pass | Unique finite MBD and strict |z| < 10 cm |
+| mbd_z_pass | Unique finite MBD and strict abs(z) < 10 cm |
 | n_tracking_vertices | Non-null tracking vertices |
 | n_crossing0_vertices | Finite crossing-0 tracking vertices before tracking-z cut |
-| n_eligible_vertices | Crossing-0 finite tracking vertices with |z| < 10 cm |
+| n_eligible_vertices | Crossing-0 finite tracking vertices with abs(z) < 10 cm |
 | vertex_key, vertex_id | Map key and object ID for each eligible vertex |
 | vertex_z, vertex_ntracks | Eligible vertex position and raw occupancy |
 | vertex_delta_z, vertex_abs_delta_z | Signed z_trk - z_MBD and absolute difference; NaN without unique finite MBD |
-| vertex_within_6cm | 1 strict |dz| < 6, 0 fails, -1 without unique finite MBD |
+| vertex_within_6cm | 1 strict abs(dz) < 6, 0 fails, -1 without unique finite MBD |
 | highest_occupancy_index, closest_mbd_index | Index into candidate arrays (not ID); -1 when no accepted MBD or no candidate |
 | highest_within_6cm_index | Busiest eligible candidate within 6 cm; -1 if absent |
 | n_vertices_within_6cm | Candidate count within 6 cm; -1 when MBD z acceptance fails |
@@ -117,6 +117,9 @@ enableVertexSelectionQA respectively. The ROOT macro positions are 12/13/14
 because of the extra convertSeeds parameter. The new QA flag defaults false;
 QA requires enableEventSelection=true and calorimeter/MBD input. QA-only
 mode ignores the nominal membership setting because no jet tree is written.
+Use a positive event count matched to the DST/job length. QA-only mode
+reports nonzero skip/run/end status as a failed job (including early input
+exhaustion); check logs and counts rather than accepting a partial sample.
 
 To cross-check against the production path, repeat in a **different** output
 directory with wrapper argument 5 (writeJetChargeTree) set true; compare
@@ -157,12 +160,14 @@ if that list exists. Do not overwrite prior group outputs.
 
 ## Validate and plot
 
-Use a wildcard restricted to the specific fresh QA output directory/group.
-The reader checks tree availability, branch types, vector lengths, MBD
-flags, strict cut boundaries, candidate rankings, tie counts and choice
-flags by recomputing from the arrays. Confirm the number of ROOT files and
-processed entries independently against the submitted jobs: a glob cannot
-detect an expected file that was never produced.
+Use a local filename or wildcard restricted to the specific fresh QA output
+directory/group. Each matching file is opened and checked for the QA tree
+before chaining; empty per-job trees are allowed. The reader checks branch
+types for nonempty trees, vector lengths, MBD flags, strict cut boundaries,
+candidate rankings, tie counts and choice flags by recomputing from the
+arrays. Confirm the number of ROOT files and processed entries independently
+against the submitted jobs: a glob cannot detect an expected file that was
+never produced.
 
 ```bash
 root -l -b -q 'studies/vertex_selection/validateVertexSelectionQA.C("root/vertexqa_ana585_calo003_smoke/vertex_selection_qa_*.root")'
