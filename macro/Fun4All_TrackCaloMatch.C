@@ -20,6 +20,7 @@
 
 #include <ffamodules/CDBInterface.h>
 
+#include <fun4all/DBInterface.h>
 #include <fun4all/Fun4AllDstInputManager.h>
 #include <fun4all/Fun4AllDstOutputManager.h>
 #include <fun4all/Fun4AllInputManager.h>
@@ -38,7 +39,14 @@
 #include <jetbase/JetReco.h>
 #include <jetbase/TowerJetInput.h>
 
+#include <TDirectory.h>
+#include <TFile.h>
+#include <TTree.h>
+
+#include <algorithm>
 #include <cmath>
+#include <limits>
+#include <memory>
 #include <vector>
 #include <jetbackground/RetowerCEMC.h>
 
@@ -230,6 +238,9 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         return;
     }
 
+    const bool qaOnly = enableVertexSelectionQA && !writeJetChargeTree && !enableTrackToCalo;
+    int eventsToRun = nEvents;
+
     auto se = Fun4AllServer::instance();
     se->Verbosity(1);
     // se->VerbosityDownscale(500);
@@ -287,6 +298,52 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         runspecies = GetRunInfo(inputDST);
 
         CheckDstType(inputDST);
+
+        if (qaOnly)
+        {
+            // Queue lists request up to 1000 events by default, but a fitted
+            // tracking DST can contain fewer entries. Use the same file
+            // resolution as Fun4AllDstInputManager and read only tree metadata.
+            // Cap the request BEFORE run(), rather than treating run=-1 as
+            // success: an unexpected short read or synchronization error must
+            // still fail. Preserve ROOT's current directory during preflight.
+            TDirectory::TContext directoryContext;
+            const auto resolved = DBInterface::instance()->location(inputDST);
+            std::unique_ptr<TFile> input(TFile::Open(resolved.c_str(), "READ"));
+            auto* tree = input && !input->IsZombie() && !input->TestBit(TFile::kRecovered)
+                ? dynamic_cast<TTree*>(input->Get("T")) : nullptr;
+            if (!tree)
+            {
+                std::cerr << "VertexSelectionQA: cannot read tracking DST tree T: "
+                          << resolved << std::endl;
+                gSystem->Exit(1);
+                return;
+            }
+            const Long64_t entries = tree->GetEntries();
+            if (nSkip < 0 || nSkip >= entries)
+            {
+                std::cerr << "VertexSelectionQA: invalid/empty tracking event range: skip="
+                          << nSkip << " entries=" << entries << std::endl;
+                gSystem->Exit(1);
+                return;
+            }
+            const Long64_t available = entries - nSkip;
+            // Fun4All uses nonpositive nEvents for all remaining input.
+            const Long64_t planned = nEvents > 0
+                ? std::min<Long64_t>(nEvents, available) : available;
+            if (planned > std::numeric_limits<int>::max())
+            {
+                std::cerr << "VertexSelectionQA: event limit exceeds Fun4All int range; split the job"
+                          << std::endl;
+                gSystem->Exit(1);
+                return;
+            }
+            eventsToRun = static_cast<int>(planned);
+            std::cout << "VertexSelectionQA input: requested=" << nEvents
+                      << " entries=" << entries << " skip=" << nSkip
+                      << " available=" << available << " planned=" << eventsToRun
+                      << std::endl;
+        }
 
         auto *hitsin = new Fun4AllDstInputManager("InputManager");
         hitsin->fileopen(inputDST);
@@ -539,21 +596,29 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
 
             // Study-only jobs do not need towers, jets, track projection or
             // nominal vertex rejection. Avoid that expensive downstream work.
-            if (!writeJetChargeTree && !enableTrackToCalo)
+            if (qaOnly)
             {
                 const int skipStatus = se->skip(nSkip);
-                const int runStatus = skipStatus == 0 ? se->run(nEvents) : skipStatus;
+                // EventCounter includes trigger-rejected events. Subtract the
+                // post-skip value, not the number of saved QA tree entries.
+                const int startCounter = se->EventCounter();
+                const int runStatus = skipStatus == 0 ? se->run(eventsToRun) : skipStatus;
+                const int processed = se->EventCounter() - startCounter;
                 const int endStatus = se->End();
                 std::cout << "VertexSelectionQA-only status: skip=" << skipStatus
-                          << " run=" << runStatus << " end=" << endStatus << std::endl;
+                          << " run=" << runStatus << " end=" << endStatus
+                          << " planned=" << eventsToRun << " processed=" << processed
+                          << std::endl;
                 se->PrintTimer();
                 std::cout << "CDB Files used:" << std::endl;
                 CDBInterface::instance()->Print();
                 delete se;
-                // A nonzero input/run status can also indicate exhaustion.
-                // For fixed-size QA jobs flag it rather than accepting a
-                // silently truncated sample; inspect worker logs and counts.
-                gSystem->Exit(skipStatus != 0 || runStatus != 0 || endStatus != 0 ? 1 : 0);
+                // A single-DST request has already been capped to its known
+                // size. Any remaining nonzero status or short processing is
+                // unexpected. Direct multi-input .list mode retains the strict
+                // status check because its synchronized length is not known.
+                const bool incomplete = eventsToRun > 0 && processed != eventsToRun;
+                gSystem->Exit(skipStatus != 0 || runStatus != 0 || endStatus != 0 || incomplete ? 1 : 0);
                 return;
             }
         }

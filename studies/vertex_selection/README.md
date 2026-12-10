@@ -117,9 +117,17 @@ enableVertexSelectionQA respectively. The ROOT macro positions are 12/13/14
 because of the extra convertSeeds parameter. The new QA flag defaults false;
 QA requires enableEventSelection=true and calorimeter/MBD input. QA-only
 mode ignores the nominal membership setting because no jet tree is written.
-Use a positive event count matched to the DST/job length. QA-only mode
-reports nonzero skip/run/end status as a failed job (including early input
-exhaustion); check logs and counts rather than accepting a partial sample.
+For single tracking-DST QA-only jobs (including the normal Condor queue
+rows), the requested count is an upper limit. The macro reads tree T's
+actual entry count before processing and runs at most entries - nSkip.
+For example, a 1000-event request on a 991-entry DST plans 991 events.
+No queue-list regeneration is needed. Nonpositive requests mean all
+remaining entries; empty/invalid skip ranges, unreadable/recovered ROOT
+files, nonzero skip/run/end status, and a processed count different from
+the planned count still fail. Direct multi-input .list mode retains its
+strict status handling because synchronized length cannot be inferred
+from one DST. The normal combined jet-charge workflow is unchanged.
+Check the planned/processed log and output counts before accepting a job.
 
 To cross-check against the production path, repeat in a **different** output
 directory with wrapper argument 5 (writeJetChargeTree) set true; compare
@@ -187,6 +195,22 @@ overlap. Since the closest distance is minimal, a busiest-only 6 cm pass is
 impossible; nonzero counts indicate a bug. Raw occupancy overflow is
 reported; no event is dropped from the numerical summary because of histogram
 axis limits.
+
+## Initial SDCC smoke-test evidence
+
+Run 79528, ana585 segment 39555, calo003, single tracking DST:
+991 input events, 13 scaled GL1 bit-18 passes, 13 QA entries. Both
+validation and plotting macros completed with zero validation/schema
+failures. All 13 had a unique finite crossing-0 MBD vertex; four passed
+the MBD z cut (three single-vertex events, one multi-vertex event).
+Both methods chose the same vertex in 4/4 eligible events and 1/1
+multi-vertex event; one highest-occupancy exact tie was recorded.
+Both passed the 6 cm cut in 4/4 events. This is a smoke test, not a
+statistically meaningful comparison of the two physics choices.
+
+The original 1000-event test returned run=-1 after exhausting the
+991-entry tracking DST. The event-limit fix above is intended to avoid
+this normal exhaustion; its exit status still needs a fresh SDCC test.
 
 ## Remaining study constraints
 
