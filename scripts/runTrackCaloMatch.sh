@@ -14,11 +14,11 @@ export LOGNAME="$account_name"
 export HOME="/sphenix/u/$account_name"
 
 # Initialize the sPHENIX environment and local installation in one place.
-if [[ ! -r "$HOME/setup.sh" ]]; then
-  echo "ERROR: setup file is not readable: $HOME/setup.sh (UID $(id -u))." >&2
+if [[ ! -r "$HOME/setup_ana585.sh" ]]; then
+  echo "ERROR: setup file is not readable: $HOME/setup_ana585.sh (UID $(id -u))." >&2
   exit 1
 fi
-source "$HOME/setup.sh" || exit 1
+source "$HOME/setup_ana585.sh" || exit 1
 
 export PATH="$HOME/.local/bin:$PATH"
 
