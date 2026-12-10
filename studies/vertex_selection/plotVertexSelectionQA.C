@@ -58,6 +58,8 @@ namespace
   {
     high.SetLineColor(kRed + 1); high.SetLineWidth(2);
     close.SetLineColor(kBlue + 1); close.SetLineWidth(2);
+    // Keep the red curve visible when the two histograms overlap.
+    close.SetLineStyle(2);
     high.SetMaximum(1.25 * std::max({1., high.GetMaximum(), close.GetMaximum()}));
     high.Draw("HIST"); close.Draw("HIST SAME");
     TLegend legend(.53, .72, .89, .88);
