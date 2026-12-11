@@ -191,7 +191,8 @@ namespace VertexQARedraw
       TArrow arrow;
       arrow.SetLineColor(g.GetLineColor());
       arrow.SetFillColor(g.GetLineColor());
-      arrow.SetLineWidth(2);
+      arrow.SetLineWidth(1);
+      arrow.SetAngle(30);
       for (int j = 0; j < g.GetN(); ++j)
       {
         double x = 0., y = 0.;
@@ -211,7 +212,7 @@ namespace VertexQARedraw
             break;
           }
         }
-        arrow.DrawArrow(position, .82 * upper, position, .98 * upper, .025, "|>");
+        arrow.DrawArrow(position, .88 * upper, position, .98 * upper, .012, "|>");
       }
     };
     draw(a, b, -.20);
