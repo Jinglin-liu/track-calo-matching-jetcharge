@@ -288,7 +288,7 @@ namespace VertexQARedraw
       }
     // Fixed ratio range for page 06 dz panels and pages 07/07b occupancy.
     const bool fixedRatioRange =
-        (key == "pre" && (i == 1 || i == 2)) ||
+        (key == "pre" && (i == 1 || i == 2 || i == 3)) ||
         ((key == "independent_6" || key == "common_6") && i == 3);
     const double ratioUpper = fixedRatioRange ? 6. : 1.05 * ratioMax;
     auto* frame = bottom->DrawFrame(lo[i], 0., hi[i], ratioUpper);
