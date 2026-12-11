@@ -1,3 +1,4 @@
+#include <TArrow.h>
 #include <TCanvas.h>
 #include <TFile.h>
 #include <TGraph.h>
@@ -179,6 +180,44 @@ namespace VertexQARedraw
     return g;
   }
 
+  // Mark off-scale central values without changing the ratio or its error.
+  // Use the same color as the method; keep arrowheads just inside the frame.
+  void offScaleArrows(const TGraphErrors& a, const TGraphErrors& b,
+                      const TH1D& ref, double xmin, double xmax, double upper)
+  {
+    const auto draw = [&](const TGraphErrors& g, const TGraphErrors& other,
+                          double offset)
+    {
+      TArrow arrow;
+      arrow.SetLineColor(g.GetLineColor());
+      arrow.SetFillColor(g.GetLineColor());
+      arrow.SetLineWidth(2);
+      for (int j = 0; j < g.GetN(); ++j)
+      {
+        double x = 0., y = 0.;
+        g.GetPoint(j, x, y);
+        if (!std::isfinite(y) || y <= upper || x <= xmin || x >= xmax) continue;
+
+        // If both methods are off scale in the same bin, separate their
+        // arrows slightly within that bin so neither color is hidden.
+        double position = x;
+        for (int k = 0; k < other.GetN(); ++k)
+        {
+          double ox = 0., oy = 0.;
+          other.GetPoint(k, ox, oy);
+          if (ox == x && oy > upper)
+          {
+            position += offset * ref.GetXaxis()->GetBinWidth(ref.GetXaxis()->FindFixBin(x));
+            break;
+          }
+        }
+        arrow.DrawArrow(position, .82 * upper, position, .98 * upper, .025, "|>");
+      }
+    };
+    draw(a, b, -.20);
+    draw(b, a,  .20);
+  }
+
   void shapePanel(TFile& f, const std::string& key, std::size_t i)
   {
     const std::string suffix = std::string("_") + obs[i];
@@ -260,6 +299,7 @@ namespace VertexQARedraw
     TLine line; line.SetLineStyle(3); line.DrawLine(lo[i], 1., hi[i], 1.);
     if (ra.GetN()) ra.DrawClone("P SAME");
     if (rb.GetN()) rb.DrawClone("P SAME");
+    if (fixedPage6Range) offScaleArrows(ra, rb, ref, lo[i], hi[i], ratioUpper);
     parent->cd();
   }
 
