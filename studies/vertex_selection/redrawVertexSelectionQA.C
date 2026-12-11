@@ -114,6 +114,7 @@ namespace VertexQARedraw
     a.SetMinimum(ymin); a.SetMaximum(ymax);
     a.Draw("HIST"); b.Draw("HIST SAME");
     TLegend legend(.47, .75, .94, .89);
+    legend.SetFillStyle(0);
     legend.SetTextSize(.034);
     legend.SetBorderSize(0);
     legend.AddEntry(&a, "Highest occupancy", "l");
@@ -223,6 +224,7 @@ namespace VertexQARedraw
     const double plotMin = logY ? .5 * ymin : 0.;
     const double plotMax = logY ? 5. * ymax : std::max(1.e-6, 1.35 * ymax);
     TLegend legend(.49, .70, .94, .93);
+    legend.SetFillStyle(0);
     legend.SetBorderSize(0); legend.SetTextSize(.035);
     for (std::size_t j = 0; j < normalized.size(); ++j)
     {
@@ -332,6 +334,7 @@ namespace VertexQARedraw
                          : "All eligible nonempty winners;Maximum |#Deltaz| [cm];Efficiency");
     formatAxes(*frame);
     TLegend legend(.45, .16, .89, .39);
+    legend.SetFillStyle(0);
     legend.SetBorderSize(0);
     if (a.GetN()) legend.AddEntry(a.DrawClone("LP SAME"), "Highest occupancy", "lp");
     if (b.GetN()) legend.AddEntry(b.DrawClone("LP SAME"), "Closest to MBD", "lp");
