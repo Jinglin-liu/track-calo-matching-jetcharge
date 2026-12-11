@@ -286,9 +286,11 @@ namespace VertexQARedraw
         double x = 0., y = 0.; g->GetPoint(j, x, y);
         if (x >= lo[i] && x <= hi[i]) ratioMax = std::max(ratioMax, y + g->GetErrorY(j));
       }
-    // Only the pre-cut (page 06) signed/absolute dz ratios use a fixed range.
-    const bool fixedPage6Range = key == "pre" && (i == 1 || i == 2);
-    const double ratioUpper = fixedPage6Range ? 6. : 1.05 * ratioMax;
+    // Fixed ratio range for page 06 dz panels and pages 07/07b occupancy.
+    const bool fixedRatioRange =
+        (key == "pre" && (i == 1 || i == 2)) ||
+        ((key == "independent_6" || key == "common_6") && i == 3);
+    const double ratioUpper = fixedRatioRange ? 6. : 1.05 * ratioMax;
     auto* frame = bottom->DrawFrame(lo[i], 0., hi[i], ratioUpper);
     frame->GetXaxis()->SetTitle(ref.GetXaxis()->GetTitle());
     frame->GetXaxis()->CenterTitle(); frame->GetYaxis()->CenterTitle();
@@ -300,7 +302,7 @@ namespace VertexQARedraw
     TLine line; line.SetLineStyle(3); line.DrawLine(lo[i], 1., hi[i], 1.);
     if (ra.GetN()) ra.DrawClone("P SAME");
     if (rb.GetN()) rb.DrawClone("P SAME");
-    if (fixedPage6Range) offScaleArrows(ra, rb, ref, lo[i], hi[i], ratioUpper);
+    if (fixedRatioRange) offScaleArrows(ra, rb, ref, lo[i], hi[i], ratioUpper);
     parent->cd();
   }
 
