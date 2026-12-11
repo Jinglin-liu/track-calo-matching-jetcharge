@@ -246,7 +246,10 @@ namespace VertexQARedraw
         double x = 0., y = 0.; g->GetPoint(j, x, y);
         if (x >= lo[i] && x <= hi[i]) ratioMax = std::max(ratioMax, y + g->GetErrorY(j));
       }
-    auto* frame = bottom->DrawFrame(lo[i], 0., hi[i], 1.05 * ratioMax);
+    // Only the pre-cut (page 06) signed/absolute dz ratios use a fixed range.
+    const bool fixedPage6Range = key == "pre" && (i == 1 || i == 2);
+    const double ratioUpper = fixedPage6Range ? 6. : 1.05 * ratioMax;
+    auto* frame = bottom->DrawFrame(lo[i], 0., hi[i], ratioUpper);
     frame->GetXaxis()->SetTitle(ref.GetXaxis()->GetTitle());
     frame->GetXaxis()->CenterTitle(); frame->GetYaxis()->CenterTitle();
     frame->GetXaxis()->SetTitleSize(.105); frame->GetXaxis()->SetLabelSize(.085);
