@@ -49,7 +49,13 @@ class JetChargeTreeMaker : public SubsysReco
   // This selects only the nominal alias; both charge definitions are saved.
   void setRequireVertexMembership(bool value) { m_requireVertexMembership = value; }
 
+  void setCuts(bool c0, bool t1, bool fractions)
+  { m_c0=c0; m_t1=t1; m_fractions=fractions; }
  private:
+  bool m_c0=false, m_t1=false, m_fractions=true, m_directZ=false;
+  std::vector<float> m_xy, m_dz;
+  std::vector<unsigned> m_seedIds;
+  std::vector<int> m_passC0, m_passT1, m_passJet;
   void resetBranches();
 
   std::string m_outputName = "jet_charge_inputs.root";

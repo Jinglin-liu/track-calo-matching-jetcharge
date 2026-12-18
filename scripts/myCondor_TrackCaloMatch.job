@@ -21,7 +21,7 @@ executable            = $(RepoDir)/scripts/runTrackCaloMatch.sh
 request_memory        = 6GB
 job_lease_duration    = 3600
 
-OutDir                = /sphenix/tg/tg01/jets/jlnliu/JetChargeTree/trackcalomatch_5GeV_unsub_wtower
+OutDir                = /sphenix/tg/tg01/jets/jlnliu/JetChargeTree/jetcharge_zfirst_C0_raw_v1
 output                = $(RepoDir)/log/trackcalomatch_prod-$(Cluster)-$(Process).out
 error                 = $(RepoDir)/log/trackcalomatch_prod-$(Cluster)-$(Process).err
 log                   = /tmp/jlnliu/trackcalomatch_prod-$(Cluster)-$(Process).log
@@ -40,7 +40,13 @@ CdbTag                = calo003
 # set VertexSelectionQA=true and WriteJetChargeTree=false, with a new OutDir.
 VertexSelectionQA     = false
 WriteJetChargeTree    = true
-environment           = "TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP=$(VertexMembershipNominal) TRACKCALO_CDB_TAG=$(CdbTag) TRACKCALO_VERTEX_SELECTION_QA=$(VertexSelectionQA)"
+VertexMethod          = HighestOccupancy
+EnableDeltaZCut       = true
+DeltaZMax             = 6
+EnableC0              = true
+EnableT1              = false
+EnableFractionCuts    = true
+environment           = "TRACKCALO_VERTEX_METHOD=$(VertexMethod) TRACKCALO_DZ_CUT=$(EnableDeltaZCut) TRACKCALO_DZ_MAX=$(DeltaZMax) TRACKCALO_C0=$(EnableC0) TRACKCALO_T1=$(EnableT1) TRACKCALO_FRACTIONS=$(EnableFractionCuts) TRACKCALO_REQUIRE_VERTEX_MEMBERSHIP=$(VertexMembershipNominal) TRACKCALO_CDB_TAG=$(CdbTag) TRACKCALO_VERTEX_SELECTION_QA=$(VertexSelectionQA)"
 arguments             = $(events) $(file) $(OutDir) $(skip) $(WriteJetChargeTree) $(JetMode) false $(minTowerPt)
 
 # The input is an absolute DST path or legacy basename. Use the driver for tagged lists.

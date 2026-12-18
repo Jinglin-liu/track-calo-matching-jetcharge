@@ -17,7 +17,12 @@ class VertexSelection : public SubsysReco
   float deltaZ() const { return m_deltaZ; }
   unsigned int vertexId() const { return m_vertexId; }
   int eligibleTrackingVertices() const { return m_eligible; }
+  void configure(bool highest, float dz) { m_highest=highest; m_limit=dz; }
+  bool highest() const { return m_highest; }
+  float limit() const { return m_limit; }
  private:
+  bool m_highest=true;
+  float m_limit=6.f; // negative disables the post-ranking distance cut
   bool m_passed=false;
   float m_mbdZ=std::numeric_limits<float>::quiet_NaN();
   float m_trackZ=std::numeric_limits<float>::quiet_NaN();

@@ -1,5 +1,11 @@
 #include "JetChargeTreeMaker.h"
 #include "TrackVertexMembership.h"
+#include "ChargeCuts.h"
+#include <globalvertex/SvtxVertex.h>
+#include <trackbase_historic/TrackAnalysisUtils.h>
+#include <trackbase_historic/TrackSeedContainer.h>
+#include <TNamed.h>
+#include <sstream>
 #include "TriggerSelection.h"
 #include "VertexSelection.h"
 
@@ -93,10 +99,26 @@ int JetChargeTreeMaker::Init(PHCompositeNode*)
     return Fun4AllReturnCodes::ABORTRUN;
   }
   m_output->cd();
+  std::ostringstream config;
+  config << "C0=" << m_c0 << " T1=" << m_t1 << " fractions=" << m_fractions
+         << " rawPtMin=10 etaMax=0.7 savePt=" << m_jetPtMin
+         << " subtracted=" << m_useSubtractedTowers << " matchR=" << m_trackJetMatchR
+         << " membership=" << m_requireVertexMembership << " kappa=" << m_jetChargeKappa;
+  if (m_vertexSelection)
+    config << " method=" << (m_vertexSelection->highest() ? "HighestOccupancy" : "ClosestMBD")
+           << " dzMax=" << m_vertexSelection->limit() << " zMax=10";
+  TNamed("JetChargeSelection", config.str().c_str()).Write();
   m_tree = new TTree("JetChargeTree",
                      "One event per entry: reconstructed tracks and calorimeter jets");
 
 #define BRANCH(name, member) m_tree->Branch(name, &member)
+  BRANCH("track_dca_xy", m_xy);
+  BRANCH("track_dca_z", m_dz);
+  BRANCH("track_si_seed_id", m_seedIds);
+  BRANCH("track_pass_c0", m_passC0);
+  BRANCH("track_pass_t1", m_passT1);
+  BRANCH("jet_pass_analysis", m_passJet);
+  BRANCH("jet_vertex_direct", m_directZ);
   BRANCH("run", m_run);
   BRANCH("event", m_event);
   BRANCH("event_index", m_entryIndex);
@@ -192,6 +214,8 @@ void JetChargeTreeMaker::resetBranches()
   m_nTracks = 0;
   m_nJets = 0;
 #define CLEAR(member) member.clear()
+  CLEAR(m_xy); CLEAR(m_dz); CLEAR(m_seedIds);
+  CLEAR(m_passC0); CLEAR(m_passT1); CLEAR(m_passJet);
   CLEAR(m_trackId); CLEAR(m_trackCharge); CLEAR(m_trackCrossing);
   CLEAR(m_trackVertexId); CLEAR(m_trackInSelectedVertex); CLEAR(m_trackNdf);
   CLEAR(m_trackNMvtx); CLEAR(m_trackNIntt); CLEAR(m_trackNTpc); CLEAR(m_trackNTpot);
@@ -232,6 +256,14 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     return Fun4AllReturnCodes::ABORTRUN;
   }
 
+  auto* silicon = m_t1 ? findNode::getClass<TrackSeedContainer>(
+      topNode, "SiliconTrackSeedContainer") : nullptr;
+  if ((m_t1 && (!m_c0 || !silicon)) || (m_c0 && (!m_vertexSelection || !m_requireVertexMembership)))
+  {
+    std::cerr << Name() << ": missing silicon seeds or incompatible C0/T1 configuration\n";
+    return Fun4AllReturnCodes::ABORTRUN;
+  }
+  std::vector<ChargeCuts::Keys> keys;
   const auto* tracks = findNode::getClass<SvtxTrackMap>(topNode, m_trackNode);
   auto* jets = findNode::getClass<JetContainer>(topNode, m_jetNode);
   if (!tracks || !jets)
@@ -355,6 +387,39 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     const auto counts = getClusterCounts(track);
     if (counts.tpc < m_minTpcClusters) continue;
 
+    float xy = NAN, dz = NAN;
+    int pass = -1;
+    if (m_c0)
+    {
+      Acts::Vector3 pos(selectedVertex->get_x(), selectedVertex->get_y(), selectedVertex->get_z());
+      const auto dca = TrackAnalysisUtils::get_dca(track, pos);
+      xy = dca.first.first;
+      dz = dca.second.first;
+      pass = ChargeCuts::c0(membership.contains(key), track->get_crossing(), xy, dz,
+                            counts.intt, counts.mvtx, counts.tpc, track->get_quality(), track->get_pt());
+    }
+    m_xy.push_back(xy);
+    m_dz.push_back(dz);
+    m_passC0.push_back(pass);
+    m_seedIds.push_back(m_t1 ? track->get_silicon_seed_id() : ~0u);
+    if (m_t1)
+    {
+      keys.emplace_back();
+      if (pass == 1)
+      {
+        const unsigned id = m_seedIds.back();
+        auto* seed = id < silicon->size() ? silicon->get(id) : nullptr;
+        if (!seed || seed->begin_cluster_keys() == seed->end_cluster_keys())
+        {
+          std::cerr << Name() << ": missing silicon keys for track " << key << '\n';
+          return Fun4AllReturnCodes::ABORTRUN;
+        }
+        auto& k = keys.back();
+        k.assign(seed->begin_cluster_keys(), seed->end_cluster_keys());
+        std::sort(k.begin(), k.end());
+        k.erase(std::unique(k.begin(), k.end()), k.end());
+      }
+    }
     m_trackId.push_back(key);
     m_trackCharge.push_back(track->get_charge());
     m_trackCrossing.push_back(track->get_crossing());
@@ -384,6 +449,9 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     m_trackDca3dXY.push_back(track->get_dca3d_xy());
     m_trackDca3dZ.push_back(track->get_dca3d_z());
   }
+
+  if (m_t1) m_passT1 = ChargeCuts::clean(m_passC0, m_seedIds, keys, m_trackQuality);
+  else m_passT1.assign(m_trackPt.size(), -1);
 
   // The same tower collections that were used to construct the calorimeter
   // jets provide constituent energies and detector indices.
@@ -423,7 +491,8 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
   // JetReco stores the vertex actually used by TowerJetInput. Fall back to
   // GlobalVertexMap (or z=0) for older jet-container implementations.
   double jetVertexZ = jets->get_vertex_z();
-  if (!std::isfinite(jetVertexZ))
+  m_directZ = std::isfinite(jetVertexZ);
+  if (!m_directZ)
   {
     jetVertexZ = (std::isfinite(m_vertexZ) && std::abs(m_vertexZ) <= 1000.f)
         ? static_cast<double>(m_vertexZ) : 0.0;
@@ -446,9 +515,7 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     m_jetEta.push_back(jet->get_eta());
     m_jetPhi.push_back(jet->get_phi());
     m_jetMass.push_back(jet->get_mass());
-    m_jetEmcalFrac.push_back(jet->get_emcal_frac());
-    m_jetIhcalFrac.push_back(jet->get_ihcal_frac());
-    m_jetOhcalFrac.push_back(jet->get_ohcal_frac());
+    double em=0, ih=0, oh=0;
 
     for (const auto& component : jet->get_comp_vec())
     {
@@ -463,6 +530,7 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
         case Jet::HCALIN_TOWERINFO:
           if (!m_useSubtractedTowers) towers = ihcal;
           break;
+        case Jet::HCALOUT_TOWER:
         case Jet::HCALOUT_TOWERINFO:
           if (!m_useSubtractedTowers) towers = ohcal;
           break;
@@ -523,12 +591,21 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
           }
         }
       }
+      if (towers && towers == cemc) em += energy;
+      if (towers && towers == ihcal) ih += energy;
+      if (towers && towers == ohcal) oh += energy;
       m_jetComponentEnergy.push_back(energy);
       m_jetComponentEta.push_back(eta);
       m_jetComponentPhi.push_back(phi);
       m_jetComponentIEta.push_back(ieta);
       m_jetComponentIPhi.push_back(iphi);
     }
+    const double e = jet->get_e();
+    m_jetEmcalFrac.push_back(e != 0 ? em/e : NAN);
+    m_jetIhcalFrac.push_back(e != 0 ? ih/e : NAN);
+    m_jetOhcalFrac.push_back(e != 0 ? oh/e : NAN);
+    m_passJet.push_back(ChargeCuts::jet(jet->get_pt(), jet->get_eta(), m_jetEmcalFrac.back(),
+                                       m_jetIhcalFrac.back(), m_jetOhcalFrac.back(), m_fractions));
     m_jetComponentOffset.push_back(
         static_cast<unsigned int>(m_jetComponentId.size()));
   }
@@ -542,6 +619,7 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
   const double twoPi = 2. * std::acos(-1.);
   for (std::size_t i = 0; i < m_trackPt.size(); ++i)
   {
+    if ((m_c0 && !m_passC0[i]) || (m_t1 && !m_passT1[i])) continue;
     if (!std::isfinite(m_trackPt[i]) || m_trackPt[i] <= 0. ||
         !std::isfinite(m_trackEta[i]) || !std::isfinite(m_trackPhi[i]))
       continue;
@@ -550,6 +628,7 @@ int JetChargeTreeMaker::process_event(PHCompositeNode* topNode)
     double bestDeltaR = m_trackJetMatchR;
     for (std::size_t j = 0; j < nJets; ++j)
     {
+      if (!m_passJet[j]) continue;
       if (!std::isfinite(m_jetEta[j]) || !std::isfinite(m_jetPhi[j]))
         continue;
       const double dEta = m_trackEta[i] - m_jetEta[j];

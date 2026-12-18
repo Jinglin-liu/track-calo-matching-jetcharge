@@ -17,6 +17,7 @@ libtrack_to_calo_la_LDFLAGS = \
 libtrack_to_calo_la_LIBADD = \
   -lSubsysReco \
   -ltrackbase_historic_io \
+  -ltrackbase_historic -ltrack \
   -ltrack_io \
   -lcalo_io \
   -ljetbase \
@@ -37,6 +38,7 @@ AM_CPPFLAGS = \
   -DHomogeneousField
 
 pkginclude_HEADERS = \
+  ChargeCuts.h \
   JetChargeTreeMaker.h \
   TrackToCalo.h \
   TrackVertexMembership.h \

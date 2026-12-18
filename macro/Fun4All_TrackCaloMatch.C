@@ -40,6 +40,9 @@
 #include <jetbase/TowerJetInput.h>
 
 #include <TDirectory.h>
+#include <cstdlib>
+#include <cmath>
+#include <ffaobjects/SyncObject.h>
 #include <TFile.h>
 #include <TTree.h>
 
@@ -64,6 +67,28 @@
 #include <trackbase_historic/SvtxTrack.h>
 
 #include <stdio.h>
+
+// Check the stream while its own Sync object is still current. Let Fun4All
+// handle normal resynchronization (nonzero SyncIt return) before comparing.
+class ChargeDstInput : public Fun4AllDstInputManager
+{
+ public:
+    using Fun4AllDstInputManager::Fun4AllDstInputManager;
+    int SyncIt(const SyncObject* master) override
+    {
+        const int rc = Fun4AllDstInputManager::SyncIt(master);
+        if (rc != 0) return rc;
+        SyncObject* copy = nullptr;
+        GetSyncObject(&copy);
+        std::unique_ptr<SyncObject> current(copy);
+        if (!master || !current || (master->Different(current.get()) & 3U))
+        {
+            std::cerr << Name() << " run/event synchronization failure" << std::endl;
+            gSystem->Exit(1);
+        }
+        return rc;
+    }
+};
 
 namespace TrackToCaloReco
 {
@@ -207,6 +232,33 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
                 const std::string cdbTag = "calo003",
                 const bool enableVertexSelectionQA = false)
 {
+    auto option = [](const char* name, const char* fallback) {
+        const char* value = gSystem->Getenv(name);
+        return std::string(value ? value : fallback);
+    };
+    auto flag = [&](const char* name, bool fallback) {
+        const auto value = option(name, fallback ? "true" : "false");
+        if (value == "true" || value == "1") return true;
+        if (value == "false" || value == "0") return false;
+        std::cerr << "Invalid boolean " << name << std::endl;
+        gSystem->Exit(1);
+        return false;
+    };
+    const auto method = option("TRACKCALO_VERTEX_METHOD", "HighestOccupancy");
+    const bool c0 = writeJetChargeTree && flag("TRACKCALO_C0", requireVertexMembership);
+    const bool t1 = writeJetChargeTree && flag("TRACKCALO_T1", false);
+    const bool fractions = flag("TRACKCALO_FRACTIONS", true);
+    const auto limit = option("TRACKCALO_DZ_MAX", "6");
+    char* end = nullptr;
+    const float dzMax = std::strtof(limit.c_str(), &end);
+    if ((method != "HighestOccupancy" && method != "ClosestMBD") ||
+        !std::isfinite(dzMax) || end == limit.c_str() || *end || dzMax < 0 ||
+        (c0 && !requireVertexMembership) || (t1 && !c0))
+    {
+        std::cerr << "Invalid vertex or C0/T1 configuration" << std::endl;
+        gSystem->Exit(1);
+        return;
+    }
     // Nominal vertex charge requires a valid event-selected tracking vertex.
     if (writeJetChargeTree && requireVertexMembership && !enableEventSelection)
     {
@@ -301,7 +353,7 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
 
         CheckDstType(inputDST);
 
-        if (qaOnly)
+        if (qaOnly || writeJetChargeTree)
         {
             // Queue lists request up to 1000 events by default, but a fitted
             // tracking DST can contain fewer entries. Use the same file
@@ -350,6 +402,31 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         auto *hitsin = new Fun4AllDstInputManager("InputManager");
         hitsin->fileopen(inputDST);
         se->registerInputManager(hitsin);
+    }
+
+    if (t1)
+    {
+        std::string seed = option("TRACKCALO_SEED_FILE", "");
+        if (seed.empty())
+        {
+            seed = inputDST.substr(inputDST.find_last_of('/') + 1);
+            if (seed.find("DST_TRKR_TRACKS_") != 0 || seed.find(".root") == std::string::npos)
+            {
+                std::cerr << "T1 requires a single tracking DST and corresponding seed DST" << std::endl;
+                gSystem->Exit(1);
+                return;
+            }
+            seed.replace(0, std::string("DST_TRKR_TRACKS").size(), "DST_TRKR_SEED");
+        }
+        auto* seeds = new ChargeDstInput("ChargeSeedInput");
+        if (Fun4AllUtils::GetRunSegment(seed) != std::make_pair(runnumber, segment) ||
+            seeds->fileopen(seed) != 0)
+        {
+            std::cerr << "Missing or mismatched seed DST " << seed << std::endl;
+            gSystem->Exit(1);
+            return;
+        }
+        se->registerInputManager(seeds);
     }
 
     rc->set_IntFlag("RUNNUMBER", runnumber);
@@ -431,8 +508,14 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
                 + "/DST_CALOFITTING_" + runspecies + "_" + calo_anacdbver + "-" + nice_runnumber.str() + "-" + nice_segment_calo.str() + ".root";
         std::cout << "Input calo DST: " << calo_file << std::endl;
 
-        auto hitsincalo = new Fun4AllDstInputManager("CaloInputManager");
-        hitsincalo->fileopen(calo_file);
+        Fun4AllDstInputManager* hitsincalo = writeJetChargeTree
+            ? new ChargeDstInput("CaloInputManager")
+            : new Fun4AllDstInputManager("CaloInputManager");
+        if (hitsincalo->fileopen(calo_file) != 0)
+        {
+            gSystem->Exit(1);
+            return;
+        }
         se->registerInputManager(hitsincalo);
     }
 
@@ -644,6 +727,8 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         if (enableEventSelection)
         {
             vertexSelection = new VertexSelection();
+            vertexSelection->configure(method == "HighestOccupancy",
+                                       flag("TRACKCALO_DZ_CUT", true) ? dzMax : -1.f);
             se->registerSubsystem(vertexSelection);
         }
 
@@ -797,6 +882,7 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
                     + "_" + nice_skip.str() + ".root";
 
         auto *jetTree = new JetChargeTreeMaker("JetChargeTreeMaker");
+        jetTree->setCuts(c0, t1, fractions);
         jetTree->setOutputFile(jetTreePath);
         jetTree->setTriggerSelection(triggerSelection);
         jetTree->setVertexSelection(vertexSelection);
@@ -857,9 +943,18 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         std::cout << "TrackToCalo disabled (no track_calo_pairs output)." << std::endl;
     }
 
-    se->skip(nSkip);
-    se->run(nEvents);
-    se->End();
+    const int skipRC = se->skip(nSkip);
+    const int before = se->EventCounter();
+    const int runRC = skipRC ? skipRC : se->run(eventsToRun);
+    const int processed = se->EventCounter() - before;
+    const int endRC = se->End();
+    if (writeJetChargeTree && (runRC || endRC || (eventsToRun > 0 && processed != eventsToRun)))
+    {
+        std::cerr << "Jet production failed, run=" << runRC << " end=" << endRC
+                  << " processed=" << processed << " planned=" << eventsToRun << std::endl;
+        gSystem->Exit(1);
+        return;
+    }
     se->PrintTimer();
     std::cout << "CDB Files used:" << std::endl;
     CDBInterface::instance()->Print();

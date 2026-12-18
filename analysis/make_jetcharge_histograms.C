@@ -103,6 +103,8 @@ int make_jetcharge_histograms(const char* inputSpec,
     return 1;
   }
   int nFiles = 0;
+  bool selected = false;
+  std::string selection;
   int nNewTrees = 0, nLegacyTrees = 0;
   const std::string firstInputPath = paths.front();
   for (const auto& path : paths)
@@ -129,6 +131,16 @@ int make_jetcharge_histograms(const char* inputSpec,
       return 1;
     }
     const char* treeName = newTree ? "JetChargeTree" : "JetChargeInputTree";
+    const bool flagged = (newTree ? newTree : oldTree)->GetBranch("jet_pass_analysis") != nullptr;
+    auto* settings = input->Get("JetChargeSelection");
+    const std::string config = settings ? settings->GetTitle() : "";
+    if ((flagged && !settings) || (nFiles && (selected != flagged || config != selection)))
+    {
+      std::cerr << "Missing or mixed jet selection metadata in " << path << std::endl;
+      return 1;
+    }
+    selection = config;
+    selected = flagged;
     if (newTree) ++nNewTrees;
     else ++nLegacyTrees;
     // Explicit nentries and tree name use the inspected object, even if
@@ -183,6 +195,16 @@ int make_jetcharge_histograms(const char* inputSpec,
   const Long64_t expectedEntries = chain.GetEntries();
   TH1::AddDirectory(kFALSE);
   TTreeReader reader(&chain);
+  using Flags = TTreeReaderValue<std::vector<int>>;
+  std::unique_ptr<Flags> accepted;
+  std::unique_ptr<Flags> trackFlags;
+  if (selected)
+  {
+    accepted.reset(new Flags(reader, "jet_pass_analysis"));
+    if (selection.find("C0=1") != std::string::npos)
+      trackFlags.reset(new Flags(reader, selection.find("T1=1") != std::string::npos ?
+                                 "track_pass_t1" : "track_pass_c0"));
+  }
   TTreeReaderValue<std::vector<float>> trackPt(reader, "track_pt");
   TTreeReaderValue<std::vector<int>> trackCharge(reader, "track_charge");
   TTreeReaderValue<Int_t> nTracks(reader, "n_tracks");
@@ -190,7 +212,7 @@ int make_jetcharge_histograms(const char* inputSpec,
   TTreeReaderValue<std::vector<unsigned int>> trackMatchIndex(reader, "jet_track_index");
   TTreeReaderValue<std::vector<float>> trackMatchDeltaR(reader, "jet_track_delta_r");
   TTreeReaderValue<std::vector<float>> jetPt(reader, "jet_pt");
-  TTreeReaderValue<std::vector<float>> jetCharge(reader, "jet_charge");
+  TTreeReaderValue<std::vector<float>> jetCharge(reader, selected ? "jet_charge_nominal" : "jet_charge");
   TTreeReaderValue<std::vector<float>> jetEta(reader, "jet_eta");
   TTreeReaderValue<std::vector<float>> jetPhi(reader, "jet_phi");
   TTreeReaderValue<std::vector<float>> jetMass(reader, "jet_mass");
@@ -370,6 +392,7 @@ int make_jetcharge_histograms(const char* inputSpec,
     }
     for (std::size_t t = 0; t < trackPt->size(); ++t)
     {
+      if (trackFlags && (**trackFlags).at(t) != 1) continue;
       const double pt = trackPt->at(t);
       if (!std::isfinite(pt) || pt < 0.)
       {
@@ -439,6 +462,8 @@ int make_jetcharge_histograms(const char* inputSpec,
 
     for (std::size_t j = 0; j < nCommon; ++j)
     {
+      if (accepted && (**accepted).size() != n) return 1;
+      if (accepted && !(**accepted)[j]) continue;
       const double pt = jetPt->at(j);
       const double eta = jetEta->at(j);
       const double charge = jetCharge->at(j);
@@ -451,7 +476,7 @@ int make_jetcharge_histograms(const char* inputSpec,
       }
 
       hPtAll->Fill(pt);
-      if (!std::isfinite(eta) || std::abs(eta) >= maxAbsEta) continue;
+      if (!std::isfinite(eta) || (selected ? std::abs(eta) > float(maxAbsEta) : std::abs(eta) >= maxAbsEta)) continue;
       hPtFid->Fill(pt);
       if (pt < minChargeJetPt) continue;
       ++jetsForCharge;
@@ -623,3 +648,4 @@ int make_jetcharge_histograms(const char* inputSpec,
             << "===========================================\n";
   return 0;
 }
+
