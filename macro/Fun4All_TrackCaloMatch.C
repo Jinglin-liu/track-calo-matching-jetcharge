@@ -798,7 +798,9 @@ void Fun4All_TrackCaloMatch(const int nEvents = -1,
         {
             auto *retower = new RetowerCEMC("RetowerCEMC_JetCharge");
             retower->set_towerinfo(true);
-            retower->set_frac_cut(0.5);
+            retower->set_frac_cut(1.0);
+            retower->set_do_rescale(false);
+            retower->set_towerNodePrefix("TOWERINFO_CALIB");
             se->registerSubsystem(retower);
 
             auto *jetReco = new JetReco("JetReco_JetCharge");
