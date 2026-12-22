@@ -141,6 +141,28 @@ inline bool draw(TFile& input,const std::string& out,bool tracks,bool jets) {
   for(size_t k=0;k<kappa.size();++k) {
     auto q=Histograms::label(k), path="jet_charge/"+q+"_";
     std::string title="#kappa = "+std::to_string(kappa[k]).substr(0,3);
+    // Inclusive density: retain zero-track jets and normalize before zooming.
+    {
+      auto& source=h.at(q+"All");
+      const double jets=source->GetEntries(); // includes underflow and overflow
+      std::unique_ptr<TH1> density(static_cast<TH1*>(source->Clone((q+"Density").c_str())));
+      density->SetDirectory(nullptr);
+      density->Rebin(2); // 0.05 -> 0.10
+      if (jets>0) density->Scale(1./jets,"width");
+      density->GetXaxis()->SetRangeUser(-1.5,1.5);
+      density->SetTitle(("Inclusive jet charge, "+title).c_str());
+      density->GetXaxis()->SetTitle("Q_{#kappa}");
+      density->GetYaxis()->SetTitle("(1/N_{jet}) dN_{jet}/dQ_{#kappa}");
+      density->GetYaxis()->SetTitleOffset(1.45);
+      density->SetLineColor(kBlue+1);
+      density->SetLineWidth(2);
+      density->SetMinimum(0.);
+      const auto margin=canvas.GetLeftMargin();
+      canvas.SetLeftMargin(0.15);
+      density->Draw("HIST");
+      save(path+"Density");
+      canvas.SetLeftMargin(margin);
+    }
     overlay(path+"Multiplicity",title,{q+"All",q+"Matched",q+"TwoPlus"},true);
     overlay(path+"Vertices",title,{q+"Single",q+"Multi"},true);
     overlay(path+"Baseline",title,{q+"Baseline",q+"All"},true);
