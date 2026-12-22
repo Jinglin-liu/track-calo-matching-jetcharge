@@ -13,6 +13,7 @@ script_path=$(readlink -f "${BASH_SOURCE[0]}")
 analysis_dir=$(dirname "$script_path")
 repo_dir=$(dirname "$analysis_dir")
 run=79516
+tag=""
 mode=unsubtracted
 min_pt=5.0
 max_eta=0.7
@@ -25,6 +26,7 @@ skip_existing=false
 usage() {
   cat <<'EOF'
 Usage: bash analysis/make_jetcharge_groups.sh [options]
+  --build-tag TAG   Read fileLists/TAG/runN (absolute DST paths supported)
   --run N           Run number (default: 79516)
   --mode MODE       unsubtracted|sub1 (default: unsubtracted)
   --min-jet-pt PT   Jet charge/QA pT threshold (default: 5.0)
@@ -46,6 +48,7 @@ EOF
 
 while (($#)); do
   case "$1" in
+    --build-tag) (($# >= 2)) || exit 2; tag=$2; shift 2 ;;
     --run) (($# >= 2)) || exit 2; run=$2; shift 2 ;;
     --mode) (($# >= 2)) || exit 2; mode=$2; shift 2 ;;
     --min-jet-pt) (($# >= 2)) || exit 2; min_pt=$2; shift 2 ;;
@@ -88,8 +91,25 @@ mkdir -p "$output_dir/manifests" "$output_dir/groups"
 output_dir=$(readlink -f "$output_dir")
 
 shopt -s nullglob
-lists=("$repo_dir"/fileLists/run"$run"/file_run"$run"_[0-9][0-9].list)
+[[ -z "$tag" || "$tag" =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
+lists=("$repo_dir"/fileLists/${tag:+"$tag"/}run"$run"/file_run"$run"_[0-9][0-9].list)
 (("${#lists[@]}" > 0)) || { echo "ERROR: no numbered input lists" >&2; exit 1; }
+for wanted in "${groups[@]}"; do
+  [[ -f "$repo_dir/fileLists/${tag:+$tag/}run$run/file_run${run}_${wanted}.list" ]] || {
+    echo "Unknown group $wanted" >&2; exit 1;
+  }
+done
+plan="$output_dir/groups/expected.txt"
+tmp_plan=$(mktemp "$output_dir/groups/.plan.XXXXXX")
+for list in "${lists[@]}"; do
+  id=${list%.list}
+  echo "group_${id##*_}"
+done > "$tmp_plan"
+if [[ -f "$plan" ]] && ! cmp -s "$tmp_plan" "$plan"; then
+  echo "List set changed. Use a fresh output directory." >&2
+  rm -f "$tmp_plan"; exit 1
+fi
+mv "$tmp_plan" "$plan"
 selected=()
 for list in "${lists[@]}"; do
   group=${list##*/}
@@ -118,21 +138,13 @@ for list in "${selected[@]}"; do
   manifest="$output_dir/manifests/group_${group}.txt"
   group_dir="$output_dir/groups/group_${group}"
   hist="$group_dir/jetcharge_histograms.root"
-  if [[ -e "$hist" && "$force" == false ]]; then
-    if [[ "$skip_existing" == true && -s "$hist" ]]; then
-      echo "Skipping existing group $group: $hist"
-      continue
-    fi
-    echo "ERROR: $hist exists. Use --force to replace, or --skip-existing to resume." >&2
-    exit 1
-  fi
   mkdir -p "$group_dir"
   tmp_manifest=$(mktemp "$output_dir/manifests/.group_${group}.XXXXXXXX")
   count=0
-  while read -r nevents dst skip extra; do
+  while read -r nevents dst skip extra || [[ -n "${nevents:-}" ]]; do
     [[ -n "${nevents:-}" && "${nevents:0:1}" != "#" ]] || continue
     [[ -z "${extra:-}" && "$nevents" =~ ^[0-9]+$ &&
-       "$dst" == DST_TRKR_*.root && "$skip" =~ ^[0-9]+$ ]] || {
+       "${dst##*/}" == DST_TRKR_*-"$run8"-*.root && "$skip" =~ ^[0-9]+$ ]] || {
       echo "ERROR: invalid row in $list: $nevents $dst $skip" >&2
       rm -f "$tmp_manifest"; exit 1;
     }
@@ -160,6 +172,7 @@ for list in "${selected[@]}"; do
       printf '  %s\n  %s\n' "$new_path" "$old_path" >&2
       rm -f "$tmp_manifest"; exit 1
     fi
+    [[ -s "$path" ]] || { echo "Empty file $path" >&2; exit 1; }
     printf '%s\n' "$path" >> "$tmp_manifest"
     ((count += 1))
   done < "$list"
@@ -171,17 +184,32 @@ for list in "${selected[@]}"; do
     echo "ERROR: duplicate segment/skip outputs in $list" >&2
     rm -f "$tmp_manifest"; exit 1
   fi
+  signature=$( { printf '%s\n' "$run" "$tag" "$mode" "$min_pt" "$max_eta"
+    cat "$tmp_manifest" "$list" "$analysis_dir"/JetCharge*.h "$analysis_dir/make_jetcharge_histograms.C"
+  } | sha256sum | cut -d' ' -f1 )
+  if [[ -e "$hist" && "$force" == false ]]; then
+    rm -f "$tmp_manifest"
+    if [[ "$skip_existing" == true && -s "$hist" && -f "$hist.ok" && $(cat "$hist.ok") == "$signature" ]]; then
+      echo "Skipping verified group $group"
+      continue
+    fi
+    echo "Existing or changed group $group. Use --force or a fresh directory." >&2
+    exit 1
+  fi
   mv -f "$tmp_manifest" "$manifest"
   echo "Processing group $group ($count ROOT files) ..."
-  rm -f "$hist"
+  tmp_hist="$group_dir/.pending-$$.root"
+  rm -f "$hist" "$hist.ok"
   (
     cd "$analysis_dir"
-    root -l -b -q "make_jetcharge_histograms.C(\"$manifest\",\"$hist\",$min_pt,$max_eta)"
+    root -l -b -q "make_jetcharge_histograms.C(\"$manifest\",\"$tmp_hist\",$min_pt,$max_eta)"
   )
-  [[ -s "$hist" ]] || {
+  [[ -s "$tmp_hist" ]] || {
     echo "ERROR: ROOT histogram output missing for group $group" >&2
     exit 1
   }
+  mv "$tmp_hist" "$hist"
+  echo "$signature" > "$hist.ok"
 done
 
 echo "Finished ${#selected[@]} group(s). Histograms are under: $output_dir/groups"

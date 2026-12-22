@@ -1,3 +1,5 @@
+> For the Run25 C0 production, see [RUN25_ANALYSIS.md](RUN25_ANALYSIS.md) for the tagged group driver, integrated validation and merged summaries.
+
 # Run25 event-level track and calorimeter jet-charge inputs
 
 This document describes the current `main` implementation of

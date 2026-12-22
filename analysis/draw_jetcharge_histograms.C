@@ -9,6 +9,7 @@
 
 #include <TCanvas.h>
 #include <TFile.h>
+#include "JetChargeReport.h"
 #include <TH1D.h>
 #include <TH2D.h>
 #include <TLegend.h>
@@ -496,5 +497,6 @@ int draw_jetcharge_histograms(const char* histogramFile,
   std::cout << "Analysis figures: " << analysisDir << '\n';
   if (drawJetQA || drawTrackQA) std::cout << "QA figures: " << qaDir << '\n';
   if (drawTowerQA) std::cout << "Tower figures: " << towerDir << '\n';
+  if (!Run25QA::draw(input,outputDir,drawTrackQA,drawJetQA)) return 1;
   return 0;
 }

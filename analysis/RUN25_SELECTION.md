@@ -1,3 +1,5 @@
+> For the Run25 C0 production, see [RUN25_ANALYSIS.md](RUN25_ANALYSIS.md) for the tagged group driver, integrated validation and merged summaries.
+
 # Z-first raw jet charge pilot
 
 Rebuild the module after changing branches. Use a fresh destination per setting.

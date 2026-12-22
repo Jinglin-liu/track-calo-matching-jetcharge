@@ -1,3 +1,5 @@
+> For the Run25 C0 production, see [RUN25_ANALYSIS.md](RUN25_ANALYSIS.md) for the tagged group driver, integrated validation and merged summaries.
+
 # Jet-charge QA plotting for Run 79516: no large TTree hadd needed
 
 ## TTree and production filename naming (current feature branch)

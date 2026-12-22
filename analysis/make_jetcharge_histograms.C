@@ -4,13 +4,16 @@
 // root -l -b -q 'make_jetcharge_histograms.C("../root/trackcalomatch_5GeV_unsub_run79516/jet_charge_inputs_unsubtracted_00079516_*.root","plots_run79516/jetcharge_histograms.root",5.0,0.7)'
 //
 // Returns 0 on success, nonzero on error for ROOT batch-mode exit status.
-// Each call writes 45 histograms; no event-level TTree is copied.
+// Selected trees extend the 45 legacy histograms; no event-level TTree is copied.
 // Batch manifests must list one ROOT file path per line (blank/# skipped).
 // Use the same cuts and identical binning in every group before hadd.
 
 #include "JetChargePlotHelpers.h"
+#include "JetChargeHistograms.h"
 
 #include <TChain.h>
+#include <TObjString.h>
+#include <sstream>
 #include <TFile.h>
 #include <TTree.h>
 #include <TH1D.h>
@@ -102,6 +105,7 @@ int make_jetcharge_histograms(const char* inputSpec,
     std::cerr << "ERROR: no ROOT paths found in: " << spec << '\n';
     return 1;
   }
+  Long64_t checkedEntries=0;
   int nFiles = 0;
   bool selected = false;
   std::string selection;
@@ -115,7 +119,7 @@ int make_jetcharge_histograms(const char* inputSpec,
       return 1;
     }
     std::unique_ptr<TFile> input(TFile::Open(path.c_str(), "READ"));
-    if (!input || input->IsZombie())
+    if (!input || input->IsZombie() || input->TestBit(TFile::kRecovered))
     {
       std::cerr << "ERROR: cannot open ROOT input: " << path << '\n';
       return 1;
@@ -134,7 +138,11 @@ int make_jetcharge_histograms(const char* inputSpec,
     const bool flagged = (newTree ? newTree : oldTree)->GetBranch("jet_pass_analysis") != nullptr;
     auto* settings = input->Get("JetChargeSelection");
     const std::string config = settings ? settings->GetTitle() : "";
-    if ((flagged && !settings) || (nFiles && (selected != flagged || config != selection)))
+    if (flagged && (!newTree || !Run25QA::Validation::schema(newTree))) {
+      std::cerr<<"Incomplete production tree "<<path<<std::endl;
+      return 1;
+    }
+    if (flagged != bool(settings) || (nFiles && (selected != flagged || config != selection)))
     {
       std::cerr << "Missing or mixed jet selection metadata in " << path << std::endl;
       return 1;
@@ -151,6 +159,7 @@ int make_jetcharge_histograms(const char* inputSpec,
                 << " from " << path << '\n';
       return 1;
     }
+    checkedEntries+=(newTree ? newTree : oldTree)->GetEntries();
     ++nFiles;
   }
   if (nFiles <= 0 || chain.LoadTree(0) < 0)
@@ -195,6 +204,12 @@ int make_jetcharge_histograms(const char* inputSpec,
   const Long64_t expectedEntries = chain.GetEntries();
   TH1::AddDirectory(kFALSE);
   TTreeReader reader(&chain);
+  std::unique_ptr<Run25QA::Validation> validator;
+  std::unique_ptr<Run25QA::Histograms> qa;
+  if (selected) {
+    validator=std::make_unique<Run25QA::Validation>(reader,selection);
+    qa=std::make_unique<Run25QA::Histograms>();
+  }
   using Flags = TTreeReaderValue<std::vector<int>>;
   std::unique_ptr<Flags> accepted;
   std::unique_ptr<Flags> trackFlags;
@@ -368,6 +383,11 @@ int make_jetcharge_histograms(const char* inputSpec,
   while (reader.Next())
   {
     ++eventsRead;
+    if (validator && (validator->check(chain.GetFile()->GetName()) ||
+                      !qa->fill(*validator,minChargeJetPt,maxAbsEta))) {
+      std::cerr<<"Validation failure or duplicate event at entry "<<eventsRead<<std::endl;
+      return 1;
+    }
 
     if (eventsRead % 50000 == 0)
     {
@@ -410,6 +430,7 @@ int make_jetcharge_histograms(const char* inputSpec,
         jetPhi->size() != n || jetMass->size() != n ||
         nMatched->size() != n || *nJets != static_cast<int>(n))
     {
+      if (selected) return 1;
       ++mismatchedVectorEvents;
       if (mismatchedVectorEvents <= 5)
       {
@@ -578,7 +599,7 @@ int make_jetcharge_histograms(const char* inputSpec,
   }
 
 
-  if (eventsRead != expectedEntries)
+  if (eventsRead != expectedEntries || eventsRead != checkedEntries)
   {
     std::cerr << "ERROR: read " << eventsRead << " of "
               << expectedEntries << " expected entries; histogram not saved.\n";
@@ -592,6 +613,15 @@ int make_jetcharge_histograms(const char* inputSpec,
     return 1;
   }
 
+  if (qa) {
+    for (const auto& item:qa->h) item.second->Write();
+    TNamed("JetChargeSelection",selection.c_str()).Write();
+    TNamed("Run25QA_version",Run25QA::version).Write();
+    TParameter<int>("Run25QA_files",nFiles).Write();
+    std::ostringstream ids;
+    for (const auto& id:qa->ids) ids<<id.first<<" "<<id.second<<"\n";
+    TObjString(ids.str().c_str()).Write("Run25QA_ids");
+  }
   hPtAll->Write(); hPtFid->Write(); hJetsPerEvent->Write();
   hEta->Write(); hPhi->Write(); hMass->Write();
   hChargeAll->Write(); hChargeMatched->Write();
@@ -622,6 +652,7 @@ int make_jetcharge_histograms(const char* inputSpec,
   TParameter<double>("jetcharge_plot_max_abs_eta", maxAbsEta).Write();
   TParameter<Long64_t>("jetcharge_events_read", eventsRead).Write();
   histFile.Close();
+  if (histFile.TestBit(TFile::kWriteError)) return 1;
 
   std::cout << "\n========== JetChargeTree QA ==========\n"
             << "Events read:                  " << eventsRead << '\n'
@@ -648,4 +679,3 @@ int make_jetcharge_histograms(const char* inputSpec,
             << "===========================================\n";
   return 0;
 }
-

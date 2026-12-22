@@ -4,6 +4,8 @@
 // Example (from analysis/):
 // root -l -b -q 'merge_jetcharge_histograms.C("plots_run79516/groups","plots_run79516/run79516_histograms.root",38)'
 
+#include "JetChargeReport.h"
+#include <TObjString.h>
 #include <TFile.h>
 #include <TH1.h>
 #include <TNamed.h>
@@ -21,7 +23,7 @@
 
 int merge_jetcharge_histograms(const char* groupsDir,
                                 const char* outputFile,
-                                int expectedGroups = 38)
+                                int expectedGroups = 0)
 {
   if (!groupsDir || !*groupsDir || !outputFile || !*outputFile)
   {
@@ -61,7 +63,22 @@ int merge_jetcharge_histograms(const char* groupsDir,
     return 1;
   }
 
-  const std::vector<std::string> names = {
+  std::ifstream plan(std::string(groupsDir)+"/expected.txt");
+  if (plan) {
+    std::vector<std::string> expected;
+    std::string name;
+    while(plan>>name) expected.push_back(std::string(groupsDir)+"/"+name+"/jetcharge_histograms.root");
+    std::sort(expected.begin(),expected.end());
+    if(expected!=files) { std::cerr<<"Missing or unexpected groups vs expected.txt"<<std::endl; return 1; }
+  } else if (expectedGroups<=0) {
+    std::cerr<<"Provide expected group count for legacy directories"<<std::endl;
+    return 1;
+  }
+  std::string selection;
+  std::set<std::pair<int,int>> ids;
+  long long inputs=0;
+  bool extended=false;
+  std::vector<std::string> names = {
     "hPtAll", "hPtFid", "hJetsPerEvent", "hEta", "hPhi", "hMass",
     "hChargeAll", "hChargeMatched", "hCharge2to5", "hCharge5to10",
     "hCharge10to15", "hCharge15plus", "hNMatched", "hChargeVsPt",
@@ -84,12 +101,41 @@ int merge_jetcharge_histograms(const char* groupsDir,
   for (const auto& path : files)
   {
     TFile input(path.c_str(), "READ");
-    if (input.IsZombie())
+    if (input.IsZombie() || input.TestBit(TFile::kRecovered))
     {
       std::cerr << "ERROR: cannot read group file " << path << '\n';
       return 1;
     }
 
+    auto* marker=input.Get("Run25QA_version");
+    if (first) {
+      extended=marker!=nullptr;
+      if (extended) {
+        Run25QA::Histograms book;
+        for(const auto& item:book.h) names.push_back(item.first);
+      }
+    }
+    if (extended!=(marker!=nullptr)) return 1;
+    if (extended) {
+      auto* config=input.Get("JetChargeSelection");
+      auto* count=dynamic_cast<TParameter<int>*>(input.Get("Run25QA_files"));
+      auto* keys=dynamic_cast<TObjString*>(input.Get("Run25QA_ids"));
+      if (!config || !count || !keys || std::string(marker->GetTitle())!=Run25QA::version ||
+          (!first && selection!=config->GetTitle())) {
+        std::cerr<<"Mixed configuration or missing metadata in "<<path<<std::endl;
+        return 1;
+      }
+      selection=config->GetTitle();
+      inputs+=count->GetVal();
+      std::istringstream stream(keys->GetString().Data());
+      int run,event;
+      while(stream>>run>>event) {
+        if(!ids.emplace(run,event).second || run!=ids.begin()->first || run!=ids.rbegin()->first) {
+          std::cerr<<"Duplicate event or mixed runs "<<run<<" "<<event<<std::endl;
+          return 1;
+        }
+      }
+    }
     auto* recMode = dynamic_cast<TNamed*>(input.Get("jetcharge_reco_mode"));
     auto* recJet = dynamic_cast<TNamed*>(input.Get("jetcharge_jet_cut_tag"));
     auto* recTower = dynamic_cast<TNamed*>(input.Get("jetcharge_tower_cut_tag"));
@@ -165,6 +211,7 @@ int merge_jetcharge_histograms(const char* groupsDir,
     first = false;
   }
 
+  if(extended && Long64_t(ids.size())!=totalEvents) return 1;
   const std::string output(outputFile);
   const auto slash = output.find_last_of('/');
   if (slash != std::string::npos && slash > 0)
@@ -180,6 +227,12 @@ int merge_jetcharge_histograms(const char* groupsDir,
     std::cerr << "ERROR: cannot create merged file " << outputFile << '\n';
     return 1;
   }
+  if(extended) {
+    TNamed("Run25QA_version",Run25QA::version).Write();
+    TNamed("JetChargeSelection",selection.c_str()).Write();
+    const std::string summaries=output.substr(0,slash+1)+"summaries";
+    if(!Run25QA::report(merged,summaries,totalEvents,inputs,selection)) return 1;
+  }
   for (const auto& name : names) merged.at(name)->Write();
   TNamed("jetcharge_reco_mode", mode.c_str()).Write();
   TNamed("jetcharge_jet_cut_tag", jetTag.c_str()).Write();
@@ -190,5 +243,6 @@ int merge_jetcharge_histograms(const char* groupsDir,
   file.Close();
   std::cout << "Merged " << files.size() << " groups, " << totalEvents
             << " event entries into " << outputFile << '\n';
-  return 0;
+  file.Close();
+  return file.TestBit(TFile::kWriteError) ? 1 : 0;
 }
